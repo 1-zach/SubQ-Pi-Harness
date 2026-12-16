@@ -1,0 +1,9 @@
+{
+  "ignorePatterns": [
+    "packages/subq-harness/skills/**",
+    "node_modules/**",
+    "evals/runs/**",
+    "**/*.d.ts"
+  ],
+  "rules": {}
+}

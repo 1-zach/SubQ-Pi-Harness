@@ -1,0 +1,4 @@
+#!/bin/sh
+# Block commits that add secrets. Enabled by install/install.* --role dev
+# (git config core.hooksPath .githooks).
+exec node "$(git rev-parse --show-toplevel)/scripts/scan-secrets.mjs"

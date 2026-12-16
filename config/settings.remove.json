@@ -1,0 +1,5 @@
+{
+  "//": "Retired entries removed from settings.json packages/extensions by the installer.",
+  "packages": ["npm:pi-subagents", "npm:pi-messenger"],
+  "extensions": ["./extensions/limit-commands.ts"]
+}

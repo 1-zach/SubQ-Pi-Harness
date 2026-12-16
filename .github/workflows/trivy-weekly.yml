@@ -1,0 +1,34 @@
+name: trivy-weekly
+# aquasecurity/trivy: filesystem scan for vulnerable dependencies, committed
+# secrets and IaC misconfigurations. Weekly plus on demand; not part of push CI.
+#
+# Supply chain: trivy's GitHub Action was compromised in a 2026 incident, so
+# this does NOT use aquasecurity/trivy-action or setup-trivy. It downloads the
+# release archive pinned in scripts/ci/tools.json and refuses it unless the
+# sha256 matches (checked against trivy_<v>_checksums.txt when pinned).
+#
+# Fails (red) on any finding via --exit-code 1, but it is a separate workflow
+# and not a required check, so it never blocks a merge. Clean on 2026-12-11.
+# Blocking when: it has stayed clean for a few weeks; then also run it in ci.yml.
+on:
+  schedule:
+    - cron: "17 6 * * 1"   # Mondays 06:17 UTC
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  trivy:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [linux, [self-hosted, Windows, X64]]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Fetch trivy (sha256-pinned release binary)
+        run: node scripts/ci/fetch-tool.mjs trivy
+      - name: trivy fs (vuln, secret, misconfig)
+        run: trivy fs --scanners vuln,secret,misconfig --no-progress --skip-dirs node_modules,_workspace --cache-dir "${{ runner.temp }}/trivy-cache" --exit-code 1 .

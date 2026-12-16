@@ -1,0 +1,64 @@
+name: claude-review (opt-in)
+# anthropics/claude-code-action: an on-demand Claude review of one pull request.
+#
+# OPT-IN. This SPENDS API MONEY and POSTS PR COMMENTS, so:
+#   - it only runs when someone starts it by hand (Actions > claude-review >
+#     Run workflow) with a PR number; there is no push/PR/comment trigger;
+#   - it does nothing unless the repo secret ANTHROPIC_API_KEY exists. No such
+#     secret is added by this repo. To enable: create a capped key (spend limit
+#     on the Anthropic console), then add it as an Actions secret named
+#     ANTHROPIC_API_KEY;
+#   - --max-turns bounds each run.
+# Runs on `linux` (Linux) only: the action is Linux-oriented and has not been
+# tried on the Windows runner. The action is pinned to the commit behind v1.
+# For a Pi-only path with no Anthropic key, see ocr-review.yml (OpenCodeReview).
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number to review
+        required: true
+        type: number
+      max_turns:
+        description: Upper bound on agent turns (cost cap)
+        required: false
+        type: number
+        default: 12
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+jobs:
+  review:
+    runs-on: linux
+    env:
+      HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+    steps:
+      - name: Opt-in check
+        if: env.HAS_KEY != 'true'
+        run: echo "::notice::ANTHROPIC_API_KEY secret is not set; claude-review is opt-in and did nothing."
+      - uses: actions/checkout@v4
+        if: env.HAS_KEY == 'true'
+        with:
+          ref: refs/pull/${{ inputs.pr }}/head
+          fetch-depth: 1
+      - name: Claude review
+        if: env.HAS_KEY == 'true'
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ inputs.pr }}
+
+            Review this pull request. The PR head is checked out in the working directory.
+            Focus on correctness bugs, security, and anything that breaks the Pi harness
+            contract (packages/subq-harness, config/, install/). Skip style nits.
+
+            Use `gh pr comment` for one top-level summary.
+            Use `mcp__github_inline_comment__create_inline_comment` (with `confirmed: true`)
+            for specific lines. Only post GitHub comments.
+          claude_args: |
+            --max-turns ${{ inputs.max_turns }}
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*)"

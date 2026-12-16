@@ -1,0 +1,42 @@
+{
+  "name": "pi-subq-harness",
+  "version": "2.1.0",
+  "description": "SubQ harness for Pi: cost-aware Snap-ranked router with failover (subq-router/auto), harness modes, one budget ledger, safety guards, routed agent roster.",
+  "author": "1-zach",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "keywords": [
+    "pi-package"
+  ],
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ],
+    "subagents": {
+      "agents": [
+        "./agents"
+      ],
+      "workflows": [
+        "./workflows"
+      ]
+    },
+    "skills": [
+      "./skills"
+    ]
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts"
+  },
+  "license": "MIT",
+  "private": true,
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": ">=1.8.0 <2"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    }
+  }
+}

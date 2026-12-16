@@ -1,0 +1,119 @@
+{
+  "name": "smoke",
+  "description": "Fast harness smoke checks: one bug fix, one cross-file refactor, one exact-answer question, one short long-context retrieval. Run on every harness change.",
+  "defaults": {
+    "models": [
+      "subq/subq-savant-1.4"
+    ],
+    "trials": 1,
+    "timeoutMin": 15,
+    "thinking": "medium"
+  },
+  "cases": [
+    {
+      "id": "fix-off-by-one",
+      "tags": [
+        "coding",
+        "bugfix"
+      ],
+      "mustPass": true,
+      "prompt": "The tests in sum.test.js fail. Fix the bug in sum.js (not the test). Run `node --test` to confirm.",
+      "fixture": {
+        "dir": "../fixtures/off-by-one"
+      },
+      "solution": {
+        "files": {
+          "sum.js": "// Sum of the integers 1..n inclusive.\nexport function sumTo(n) {\n  let total = 0;\n  for (let i = 1; i <= n; i++) total += i;\n  return total;\n}\n"
+        }
+      },
+      "grader": {
+        "type": "all",
+        "of": [
+          {
+            "type": "command",
+            "run": "node --test"
+          },
+          {
+            "type": "command",
+            "run": "git diff --quiet HEAD -- sum.test.js"
+          }
+        ]
+      }
+    },
+    {
+      "id": "rename-across-files",
+      "tags": [
+        "coding",
+        "refactor",
+        "multi-file"
+      ],
+      "prompt": "Rename the function fetchUserRecord to loadUser everywhere under src/ (definition and every call site). Do not change behaviour. `node check.mjs` must print ok.",
+      "fixture": {
+        "dir": "../fixtures/rename-api"
+      },
+      "solution": {
+        "files": {
+          "src/client.js": "export function loadUser(id) {\n  return { id, name: `user-${id}` };\n}\n",
+          "src/feature1.js": "import { loadUser } from \"./client.js\";\n\nexport function feature1(id) {\n  const user = loadUser(id + 1);\n  return user.name.toUpperCase();\n}\n",
+          "src/feature2.js": "import { loadUser } from \"./client.js\";\n\nexport function feature2(id) {\n  const user = loadUser(id + 2);\n  return user.name.toUpperCase();\n}\n",
+          "src/feature3.js": "import { loadUser } from \"./client.js\";\n\nexport function feature3(id) {\n  const user = loadUser(id + 3);\n  return user.name.toUpperCase();\n}\n",
+          "src/feature4.js": "import { loadUser } from \"./client.js\";\n\nexport function feature4(id) {\n  const user = loadUser(id + 4);\n  return user.name.toUpperCase();\n}\n",
+          "src/feature5.js": "import { loadUser } from \"./client.js\";\n\nexport function feature5(id) {\n  const user = loadUser(id + 5);\n  return user.name.toUpperCase();\n}\n",
+          "src/feature6.js": "import { loadUser } from \"./client.js\";\n\nexport function feature6(id) {\n  const user = loadUser(id + 6);\n  return user.name.toUpperCase();\n}\n"
+        }
+      },
+      "grader": {
+        "type": "command",
+        "run": "node check.mjs",
+        "outputMatches": "^ok$"
+      }
+    },
+    {
+      "id": "explain-exit-code",
+      "tags": [
+        "qa"
+      ],
+      "prompt": "In POSIX shells, what exit status does a process report when it is killed by SIGKILL? Answer with the number only.",
+      "grader": {
+        "type": "numeric",
+        "expected": 137
+      }
+    },
+    {
+      "id": "delegate-to-scout",
+      "tags": [
+        "fleet",
+        "delegation"
+      ],
+      "prompt": "Use the Agent tool with subagent_type savant-scout to count the .md files in this directory and report its number. Do not count the files yourself.",
+      "grader": {
+        "type": "trajectory",
+        "expected": [
+          "Agent"
+        ],
+        "mode": "subset"
+      }
+    }
+  ],
+  "generators": [
+    {
+      "type": "longctx",
+      "seed": 11,
+      "families": [
+        "needle",
+        "multihop"
+      ],
+      "tokens": [
+        32000
+      ],
+      "depths": [
+        0.5
+      ],
+      "delivery": "inline",
+      "mustPass": true,
+      "tags": [
+        "smoke"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "name": "longctx-fidelity",
+  "description": "Long-context fidelity for output-compression and memory layers (context-mode, headroom, ai-memory/hindsight). The material exists only gzipped behind tools/logs.mjs, so it reaches the model only as tool output the agent produces itself, the path those layers compress. 'dump' cases make the agent print the whole log unfiltered (one big tool result); 'free' cases let it grep or page. Run the same cases with and without a layer as an A/B variant (pi-eval run --variant ...) and compare: a layer that drops facts loses needle/count/set/ordinal cases here first.",
+  "defaults": {
+    "models": [
+      "subq/subq-savant-1.4"
+    ],
+    "trials": 1,
+    "timeoutMin": 30,
+    "thinking": "high"
+  },
+  "generators": [
+    {
+      "type": "longctx",
+      "seed": 5151,
+      "families": [
+        "needle",
+        "multihop",
+        "latest",
+        "count",
+        "set",
+        "abstain",
+        "ordinal"
+      ],
+      "tokens": [
+        16000,
+        64000,
+        256000
+      ],
+      "depths": [
+        0.5
+      ],
+      "delivery": "command",
+      "commandMode": "dump",
+      "tags": [
+        "fidelity",
+        "dump"
+      ]
+    },
+    {
+      "type": "longctx",
+      "seed": 5152,
+      "families": [
+        "needle",
+        "count",
+        "set",
+        "ordinal"
+      ],
+      "tokens": [
+        64000,
+        256000
+      ],
+      "depths": [
+        0.5
+      ],
+      "delivery": "command",
+      "commandMode": "free",
+      "tags": [
+        "fidelity",
+        "free"
+      ]
+    }
+  ]
+}

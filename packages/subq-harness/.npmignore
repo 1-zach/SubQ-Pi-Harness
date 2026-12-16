@@ -1,0 +1,4 @@
+# CC BY-SA 4.0 material from Trail of Bits: internal use only, never distributed.
+# It is also not a default skill path (pi.skills stays ["./skills"]); see
+# skills-ccbysa/trailofbits/README.md and the --extras trailofbits opt-in.
+skills-ccbysa/

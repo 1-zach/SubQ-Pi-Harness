@@ -1,0 +1,54 @@
+{
+  "suite": "longctx-r2-depth",
+  "runId": "longctx-r2-depth-oracle",
+  "gitSha": "47b1f31",
+  "createdAt": "2026-12-15T07:08:31.838Z",
+  "models": {
+    "oracle/oracle": {
+      "passRate": 1,
+      "scored": 9,
+      "passed": 9,
+      "costUsd": 0,
+      "costPerPass": 0,
+      "cases": {
+        "r2-compact-128K-d10-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-compact-128K-d50-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-xfile-128K-d50-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-xfile-128K-d90-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-memory-128K-d10-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-memory-128K-d50-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-memory-128K-d90-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-compact-128K-d90-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-xfile-128K-d10-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        }
+      },
+      "effectiveContextTokens": 131072
+    }
+  }
+}

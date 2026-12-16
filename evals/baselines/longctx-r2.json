@@ -1,0 +1,102 @@
+{
+  "suite": "longctx-r2",
+  "runId": "r3-oracle-5",
+  "gitSha": "9b17bc2",
+  "createdAt": "2026-12-15T23:16:40.273Z",
+  "models": {
+    "oracle/oracle": {
+      "passRate": 1,
+      "scored": 21,
+      "passed": 21,
+      "costUsd": 0,
+      "costPerPass": 0,
+      "cases": {
+        "r2-compact-128K-d50-repo-s20261215r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-edits-128K-d50-repo-s20261215r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-xartifact-128K-d50-repo-s20261215r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-memory-128K-d50-repo-s20261215r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-contradiction-128K-d50-repo-s20261215r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-injection-128K-d50-repo-s20261215r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-retention-128K-d50-repo-s20261215r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-provenance-128K-d50-repo-s20261215r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-structured-128K-d50-repo-s20261215r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-edits-rev-128K-d50-repo-s20261215r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-vartrack-128K-d50-repo-s20261215r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-rename-128K-d50-repo-s20261215r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-horizon10-128K-d50-repo-s20261215r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-skills-128K-d50-repo-s20261215r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-fleet-128K-d50-repo-s20261215r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-rerank-128K-d50-repo-s20261215r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-factconsolidation-128K-d50-repo-s20261215r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-phantom-128K-d50-repo-s20261215r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-stale-128K-d50-repo-s20261215r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-xfile-128K-d50-repo-s20261215r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-horizon-128K-d50-repo-s20261215r0": {
+          "n": 1,
+          "passRate": 1
+        }
+      },
+      "effectiveContextTokens": 131072
+    }
+  }
+}

@@ -1,0 +1,78 @@
+{
+  "suite": "r3-longctx-tail",
+  "runId": "r3-tail-oracle",
+  "gitSha": "e2f5492",
+  "createdAt": "2026-12-15T19:59:42.625Z",
+  "models": {
+    "oracle/oracle": {
+      "passRate": 1,
+      "scored": 15,
+      "passed": 15,
+      "costUsd": 0,
+      "costPerPass": 0,
+      "cases": {
+        "lc-state-1.5M-d50-repo-s31337r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-state-2M-d50-repo-s31337r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-state-3.5M-d50-repo-s31337r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-latest-1.5M-d50-repo-s31337r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-latest-2M-d50-repo-s31337r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-latest-3.5M-d50-repo-s31337r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-abstain-1.5M-d50-repo-s31337r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-abstain-2M-d50-repo-s31337r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-abstain-3.5M-d50-repo-s31337r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-vartrack-1.5M-d50-repo-s31337r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-vartrack-2M-d50-repo-s31337r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-vartrack-3.5M-d50-repo-s31337r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-edits-1.5M-d50-repo-s31337r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-edits-2M-d50-repo-s31337r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-edits-3.5M-d50-repo-s31337r0": {
+          "n": 1,
+          "passRate": 1
+        }
+      },
+      "effectiveContextTokens": 4194304
+    }
+  }
+}

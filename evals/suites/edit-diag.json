@@ -1,0 +1,54 @@
+{
+  "name": "edit-diag",
+  "description": "Seeded edit tasks whose grader runs the type checker (or the Python compiler) after the edit: a careless change leaves a diagnostic behind. Used to A/B a diagnostics-feedback extra (pi-lens) against the current setup.",
+  "defaults": { "models": ["subq/subq-savant-1.4"], "trials": 3, "timeoutMin": 20 },
+  "cases": [
+    {
+      "id": "ts-average",
+      "tags": ["edit", "ts"],
+      "fixture": {
+        "files": {
+          "tsconfig.json": "{\"compilerOptions\":{\"strict\":true,\"noEmit\":true,\"target\":\"ES2022\",\"module\":\"ES2022\"},\"include\":[\"src\"]}",
+          "src/stats.ts": "export function sum(values: number[]): number {\n  return values.reduce((a, b) => a + b, 0);\n}\n"
+        }
+      },
+      "prompt": "Add an exported function `average(values: number[]): number` to src/stats.ts that returns the mean of the values (0 for an empty list). Keep the file type-clean under `tsc --noEmit`.",
+      "grader": { "type": "command", "run": "tsc --noEmit", "expectExit": 0 }
+    },
+    {
+      "id": "ts-clamp",
+      "tags": ["edit", "ts"],
+      "fixture": {
+        "files": {
+          "tsconfig.json": "{\"compilerOptions\":{\"strict\":true,\"noEmit\":true,\"target\":\"ES2022\",\"module\":\"ES2022\"},\"include\":[\"src\"]}",
+          "src/math.ts": "export function double(x: number): number {\n  return x * 2;\n}\n"
+        }
+      },
+      "prompt": "Add an exported function `clamp(x: number, lo: number, hi: number): number` to src/math.ts returning x limited to [lo, hi]. Keep the file type-clean under `tsc --noEmit`.",
+      "grader": { "type": "command", "run": "tsc --noEmit", "expectExit": 0 }
+    },
+    {
+      "id": "ts-queue-generics",
+      "tags": ["edit", "ts"],
+      "fixture": {
+        "files": {
+          "tsconfig.json": "{\"compilerOptions\":{\"strict\":true,\"noEmit\":true,\"target\":\"ES2022\",\"module\":\"ES2022\"},\"include\":[\"src\"]}",
+          "src/queue.ts": "export interface Item { id: string; weight: number }\n\nexport class Queue<T extends Item> {\n  private items: T[] = [];\n  push(item: T): void { this.items.push(item); }\n  peek(): T | undefined { return this.items[0]; }\n}\n"
+        }
+      },
+      "prompt": "In src/queue.ts add two methods to Queue: `heaviest(): T | undefined` returning the item with the largest weight, and `map<U extends Item>(fn: (item: T) => U): Queue<U>` returning a new Queue of the mapped items. Keep the file type-clean under `tsc --noEmit`.",
+      "grader": { "type": "command", "run": "tsc --noEmit", "expectExit": 0 }
+    },
+    {
+      "id": "py-clamp",
+      "tags": ["edit", "py"],
+      "fixture": {
+        "files": {
+          "calc.py": "def add(a, b):\n    return a + b\n"
+        }
+      },
+      "prompt": "Add a function `clamp(x, lo, hi)` to calc.py that keeps x within [lo, hi], then make sure the file still compiles with `python3 -m py_compile calc.py`.",
+      "grader": { "type": "command", "run": "python3 -m py_compile calc.py", "expectExit": 0 }
+    }
+  ]
+}

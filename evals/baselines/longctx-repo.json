@@ -1,0 +1,90 @@
+{
+  "suite": "longctx-repo",
+  "runId": "longctx-repo-2026-12-12",
+  "gitSha": "23adccc",
+  "createdAt": "2026-12-12T11:46:41.904Z",
+  "models": {
+    "subq/subq-savant-1.4": {
+      "passRate": 1,
+      "scored": 18,
+      "passed": 18,
+      "costUsd": 0,
+      "costPerPass": 0,
+      "cases": {
+        "lc-needle-256K-d50-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-needle-1M-d50-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-latest-256K-d50-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-latest-1M-d50-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-count-256K-d50-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-count-1M-d50-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-set-256K-d50-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-set-1M-d50-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-needle-3.5M-d50-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-latest-3.5M-d50-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-abstain-256K-d50-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-abstain-1M-d50-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-ordinal-256K-d50-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-ordinal-1M-d50-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-abstain-3.5M-d50-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-count-3.5M-d50-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-set-3.5M-d50-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-ordinal-3.5M-d50-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        }
+      },
+      "effectiveContextTokens": 4194304
+    }
+  }
+}

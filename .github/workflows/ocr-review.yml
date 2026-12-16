@@ -1,0 +1,88 @@
+name: ocr-review (opt-in)
+# alibaba/open-code-review (OCR): an on-demand AI review of a branch range.
+#
+# OPT-IN, started by hand only (Actions > ocr-review > Run workflow).
+#   - Always runs `ocr review --preview` (no model call, free): lists the files
+#     OCR would review.
+#   - Runs the real review only when the repo secret OCR_LLM_TOKEN exists, plus
+#     OCR_LLM_URL and OCR_LLM_MODEL (and OCR_USE_ANTHROPIC=true for an
+#     Anthropic-protocol endpoint). None of these secrets is added by this repo.
+#     Any OpenAI-compatible endpoint works, for example the SubQ gateway the
+#     fleet already uses, so no new vendor is needed. That spends model tokens:
+#     --max-tokens-budget caps each run.
+#   - Results are uploaded as a JSON artifact. Nothing is posted to PRs (the
+#     upstream composite action would post comments; it is not used here).
+# CLI pinned to @alibaba-group/open-code-review 1.14.11; needs Git >= 2.41.
+# The delegation mode (an agent skill that reuses Pi's own model) is the
+# skills owners' call, not CI's.
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Base ref to diff from (merge-base)
+        required: false
+        default: origin/main
+      head:
+        description: "Head ref to review (default HEAD, the ref this run was started on)"
+        required: false
+        default: HEAD
+      budget:
+        description: Max total tokens for the review (cost cap)
+        required: false
+        type: number
+        default: 400000
+      runner:
+        description: Runner to use
+        required: false
+        type: choice
+        options: [linux, windows]
+        default: windows
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ${{ inputs.runner == 'linux' && 'linux' || fromJSON('["self-hosted","Windows","X64"]') }}
+    env:
+      HAS_KEY: ${{ secrets.OCR_LLM_TOKEN != '' }}
+      OCR_VERSION: 1.14.11
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # The refs are interpolated into commands below, so refuse anything that is
+      # not a plain git ref before using them.
+      - name: Validate refs
+        env:
+          BASE: ${{ inputs.base }}
+          HEAD_REF: ${{ inputs.head }}
+        run: |
+          node -e "for (const v of [process.env.BASE, process.env.HEAD_REF]) if (!/^[A-Za-z0-9._\/~^-]+$/.test(v)) { console.error('bad ref: ' + v); process.exit(1) }"
+      # --ignore-scripts: the platform binary comes from the pinned optional
+      # dependency (@alibaba-group/ocr-<os>-<arch>), so the postinstall
+      # downloader is not needed.
+      - name: Install OCR CLI (pinned)
+        run: npm install --no-save --no-package-lock --ignore-scripts @alibaba-group/open-code-review@${{ env.OCR_VERSION }}
+      - name: Preview files to review (no model call)
+        run: npx --no-install ocr review --from ${{ inputs.base }} --to ${{ inputs.head }} --preview
+      - name: Opt-in check
+        if: env.HAS_KEY != 'true'
+        run: echo "::notice::OCR_LLM_TOKEN secret is not set; ocr-review is opt-in and stopped after the preview."
+      - name: OCR review
+        if: env.HAS_KEY == 'true'
+        env:
+          OCR_LLM_URL: ${{ secrets.OCR_LLM_URL }}
+          OCR_LLM_TOKEN: ${{ secrets.OCR_LLM_TOKEN }}
+          OCR_LLM_MODEL: ${{ secrets.OCR_LLM_MODEL }}
+          OCR_USE_ANTHROPIC: ${{ secrets.OCR_USE_ANTHROPIC }}
+        run: npx --no-install ocr review --from ${{ inputs.base }} --to ${{ inputs.head }} --max-tokens-budget ${{ inputs.budget }} --audience agent --format json --output ocr-review.json
+      - name: Upload review
+        if: env.HAS_KEY == 'true' && !cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ocr-review
+          path: ocr-review.json
+          if-no-files-found: ignore
+          retention-days: 14

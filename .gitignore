@@ -1,0 +1,21 @@
+node_modules/
+.pi/extensions/**/node_modules/
+.pi/worktrees/
+_workspace/
+*.log
+.DS_Store
+# never commit machine state or credentials
+auth.json
+mcp-auth.json
+.env
+.env.*
+state/
+sessions/
+*.bak
+*.bak.*
+*.bak-*
+# eval run outputs (baselines in evals/baselines/ are committed)
+evals/runs/
+
+# skill-scanner output (regenerated; benchmark text is not source)
+reports/

@@ -1,0 +1,22 @@
+{
+  "//": "Typecheck for the extensions the installer copies into the agent dir. Host types live at the repo root: npm install --no-save typescript@5 @types/node@24 @earendil-works/pi-coding-agent@1.8.0",
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
+    "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
+    "noImplicitReturns": true,
+    "erasableSyntaxOnly": true,
+    "allowUnreachableCode": false,
+    "allowUnusedLabels": false,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "erasableSyntaxOnly": true,
+    "types": ["node"]
+  },
+  "include": ["config/extensions/**/*.ts"]
+}

@@ -1,0 +1,35 @@
+{
+  "name": "longctx-repo",
+  "description": "The same long-context families delivered as a repository of log files the agent must search with tools (agentic retrieval vs reading in context). Compare with longctx-sweep to decide when to load whole corpora into context and when to grep.",
+  "defaults": {
+    "models": [
+      "subq/subq-savant-1.4"
+    ],
+    "trials": 1,
+    "timeoutMin": 45,
+    "thinking": "high"
+  },
+  "generators": [
+    {
+      "type": "longctx",
+      "seed": 4242,
+      "families": [
+        "needle",
+        "latest",
+        "count",
+        "set",
+        "abstain",
+        "ordinal"
+      ],
+      "tokens": [
+        256000,
+        1000000,
+        3500000
+      ],
+      "depths": [
+        0.5
+      ],
+      "delivery": "repo"
+    }
+  ]
+}

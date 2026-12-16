@@ -1,0 +1,32 @@
+{
+  "name": "longctx-r2-depth",
+  "description": "Position sweep for round-2 families: the same case with its facts at the start, middle and end of a long context, so a run measures the U-shaped depth curve instead of one midpoint.",
+  "defaults": {
+    "models": [
+      "subq/subq-savant-1.4"
+    ],
+    "trials": 1,
+    "timeoutMin": 60,
+    "thinking": "high"
+  },
+  "generators": [
+    {
+      "type": "longctx-r2",
+      "seed": 4242,
+      "families": [
+        "compact",
+        "xfile",
+        "memory"
+      ],
+      "tokens": [
+        128000
+      ],
+      "depths": [
+        0.1,
+        0.5,
+        0.9
+      ],
+      "delivery": "repo"
+    }
+  ]
+}

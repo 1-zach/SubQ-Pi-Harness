@@ -1,0 +1,71 @@
+# NOTICE
+
+These skills are adapted from **Trail of Bits, trailofbits/skills**.
+
+- Source: <https://github.com/trailofbits/skills>
+- Licence: CC BY-SA 4.0 (<https://creativecommons.org/licenses/by-sa/4.0/>), the
+  full legal code in `LICENSE`
+- Pinned commit: `c8b882174a4a67ef0ff56ea9eb1f02fd62e764e5`
+- Original path of each: `plugins/<name>/skills/<name>/`
+
+Every skill here was changed, and the changes are licensed under **CC BY-SA 4.0**
+as well (ShareAlike): the adaptations below are the changes, and they carry the
+same licence as the original.
+
+Changes made to every vendored skill:
+
+- `agents/openai.yaml` removed (Claude plugin agent definitions; Pi has its own
+  agent types in `packages/subq-harness/agents/`).
+- `assets/trail-of-bits-mark.svg` removed (branding asset, not needed to run).
+- Where the skill declared `allowed-tools` (a Claude convention), it is
+  rewritten as `tools:` with Pi's lowercase tool names: Read→read, Write→write,
+  Edit→edit, Glob→find, Grep→grep, Bash→bash, and Workflow/Task dropped.
+- `{baseDir}/` (a Claude placeholder) is replaced by the right relative path.
+- A link whose target was not vendored is turned into plain text: in
+  regression-hunt, the nine links to sibling plugins and to the plugin-level
+  docs/, references/ and scripts/ (only the skill folder itself is vendored).
+- Two SKILL.md files were over 15 KB and were split, detail moved into
+  references/ unchanged with a pointer left behind: agentic-actions-auditor
+  (Steps 1-4 to references/methodology-steps.md) and trailmark (the
+  Programmatic API to references/programmatic-api.md).
+- Every shipped script without one got a shebang (`#!/usr/bin/env python3`).
+- Repeated headings inside these files are Trail of Bits' own and are left as
+  they are; the repo's heading-uniqueness check skips this folder for that
+  reason (the link checks do not).
+- Claude-only tool names in the body are reworded: `WebFetch` becomes "the
+  web-access tools, when the session has them", and Workflow/Task become a note
+  that a subagent is dispatched with the `Agent` tool.
+
+Per skill:
+
+| Skill | Review result | Changes |
+|---|---|---|
+| audit-context-building | clean | tools rewritten; a Pi note added (Agent tool instead of Workflow/Task) |
+| agentic-actions-auditor | clean: the `curl`/`os.system`/`exec` strings are documented ATTACK EXAMPLES of GitHub Actions injection vectors, read in context | tools rewritten |
+| mutation-testing | clean | tools rewritten |
+| property-based-testing | clean: one documentation link | none beyond the common changes |
+| semgrep-rule-creator | clean: `eval(`/`os.system` are semgrep RULE PATTERNS that detect them; the raw.githubusercontent links are the official semgrep docs | tools rewritten; the WebFetch sentence reworded |
+| differential-review | clean | tools rewritten |
+| supply-chain-risk-auditor | reviewed, accepted with a note: its Python scripts make network READS to package registries, OSV, GitHub and scorecard; they read `gh`'s token in-process to raise GitHub's rate limit (never printed or stored); they run `pip-audit` with `--no-deps --disable-pip`, so no untrusted package code executes | tools rewritten |
+| regression-hunt | clean | none beyond the common changes |
+| semgrep | reviewed: its shell runner batches semgrep and clones the https rule repositories a rulesets file names (the URL is checked against an https pattern first), removes only its own temp dirs; the Python merge script reads and writes SARIF | both SKILL.md split under 15 KB (the output-directory section moved to references/), shebangs added |
+| sarif-parsing | clean: a Python helper, jq queries and fixture SARIF files | SKILL.md split under 15 KB (the five strategies moved to references/), tools rewritten, shebangs added |
+| trailmark | clean | none beyond the common changes |
+
+Not vendored:
+
+- `codeql` (under plugins/static-analysis/skills/): **excluded pending an owner
+  decision**, because the CodeQL CLI's own licence (GitHub CodeQL Terms) limits
+  its use on private, non-open-source code. Not a problem with the skill.
+- `insecure-defaults`: ADAPTED into one skill. The plugin has no SKILL.md - a
+  Claude slash command (`commands/audit.md`) that runs a 713-line Claude
+  `Workflow` (`workflows/audit.js`) against six corpus files. The corpus
+  (`references/*.md`) and the method it states are kept, and the skill's
+  SKILL.md is a Pi rewrite of them: a sweep per category, then a refutation
+  that traces each candidate to the security decision it reaches, with
+  subagents dispatched through Pi's `Agent` tool. NOT vendored from it: the
+  Workflow runner and its JS, the `.json` corpus siblings, the tests and the
+  plugin manifest - the workflow tool is Claude-only machinery, and the
+  corpus plus the method are the part that maps.
+
+No text of these skills is copied anywhere outside this folder.

@@ -1,0 +1,33 @@
+{
+  "suite": "edit-diag",
+  "runId": "edit-diag-4case-2026-12-14",
+  "gitSha": "418a154",
+  "createdAt": "2026-12-14T20:25:54.245Z",
+  "models": {
+    "subq/subq-savant-1.4": {
+      "passRate": 1,
+      "scored": 12,
+      "passed": 12,
+      "costUsd": 0.10377400000000002,
+      "costPerPass": 0.008647833333333335,
+      "cases": {
+        "ts-average": {
+          "n": 3,
+          "passRate": 1
+        },
+        "ts-clamp": {
+          "n": 3,
+          "passRate": 1
+        },
+        "ts-queue-generics": {
+          "n": 3,
+          "passRate": 1
+        },
+        "py-clamp": {
+          "n": 3,
+          "passRate": 1
+        }
+      }
+    }
+  }
+}

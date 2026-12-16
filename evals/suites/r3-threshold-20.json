@@ -1,0 +1,17 @@
+{
+  "name": "r3-threshold-20",
+  "description": "Round-3 compaction-threshold A/B: the same cases with compactAt = 2000000 (run r3-threshold-15 and r3-threshold-20, then pi-eval compare).",
+  "defaults": { "models": ["subq/subq-savant-1.4"], "trials": 1, "timeoutMin": 90, "thinking": "high" },
+  "generators": [
+    {
+      "type": "longctx-r2",
+      "seed": 5150,
+      "families": ["compact", "horizon"],
+      "tokens": [3500000],
+      "depths": [0.5],
+      "delivery": "repo",
+      "label": "at20",
+      "params": { "compactAt": 2000000 }
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "name": "${BOT_NAME}",
+  "model": "subq/subq-savant-1.4",
+  "thinking": "low",
+  "judge": "off",
+  "channels": [
+    {
+      "id": "terminal",
+      "type": "terminal",
+      "wakeFrom": ["terminal:@${OWNER_TERMINAL_USER}"]
+    },
+    {
+      "id": "slack",
+      "type": "slack",
+      "secrets": "~/.pots/secrets/slack-${BOT_ID}.env",
+      "wakeFrom": ["slack:@${OWNER_SLACK_USER_ID}"]
+    }
+  ],
+  "settings": {
+    "maxChildren": 8
+  }
+}

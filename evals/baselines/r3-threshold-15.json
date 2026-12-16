@@ -1,0 +1,26 @@
+{
+  "suite": "r3-threshold-15",
+  "runId": "r3-threshold-15-oracle",
+  "gitSha": "daf4da4",
+  "createdAt": "2026-12-15T20:58:46.231Z",
+  "models": {
+    "oracle/oracle": {
+      "passRate": 1,
+      "scored": 2,
+      "passed": 2,
+      "costUsd": 0,
+      "costPerPass": 0,
+      "cases": {
+        "r2-compact-3.5M-d50-repo-s5150r0-at15": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-horizon-3.5M-d50-repo-s5150r0-at15": {
+          "n": 1,
+          "passRate": 1
+        }
+      },
+      "effectiveContextTokens": 4194304
+    }
+  }
+}

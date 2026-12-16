@@ -1,0 +1,45 @@
+{
+  "suite": "smoke",
+  "runId": "smoke-oracle-2",
+  "gitSha": "4901913",
+  "createdAt": "2026-12-15T18:22:46.151Z",
+  "models": {
+    "oracle/oracle": {
+      "passRate": 1,
+      "scored": 6,
+      "passed": 6,
+      "costUsd": 0,
+      "costPerPass": 0,
+      "cases": {
+        "rename-across-files": {
+          "n": 1,
+          "passRate": 1
+        },
+        "fix-off-by-one": {
+          "n": 1,
+          "passRate": 1,
+          "mustPass": true
+        },
+        "lc-needle-32K-d50-inline-s11r0": {
+          "n": 1,
+          "passRate": 1,
+          "mustPass": true
+        },
+        "lc-multihop-32K-d50-inline-s11r0": {
+          "n": 1,
+          "passRate": 1,
+          "mustPass": true
+        },
+        "explain-exit-code": {
+          "n": 1,
+          "passRate": 1
+        },
+        "delegate-to-scout": {
+          "n": 1,
+          "passRate": 1
+        }
+      },
+      "effectiveContextTokens": 32768
+    }
+  }
+}

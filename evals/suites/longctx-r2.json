@@ -1,0 +1,48 @@
+{
+  "name": "longctx-r2",
+  "description": "Round-2 long-context families that test what a long context is for: surviving Pi's own compaction, precise multi-file edits, cross-file reasoning, and a long chain of dependent steps.",
+  "defaults": {
+    "models": [
+      "subq/subq-savant-1.4"
+    ],
+    "trials": 1,
+    "timeoutMin": 60,
+    "thinking": "high"
+  },
+  "generators": [
+    {
+      "type": "longctx-r2",
+      "seed": 20261215,
+      "families": [
+        "compact",
+        "edits",
+        "xfile",
+        "horizon",
+        "xartifact",
+        "memory",
+        "contradiction",
+        "injection",
+        "retention",
+        "provenance",
+        "structured",
+        "edits-rev",
+        "rename",
+        "vartrack",
+        "horizon10",
+        "skills",
+        "fleet",
+        "rerank",
+        "factconsolidation",
+        "phantom",
+        "stale"
+      ],
+      "tokens": [
+        128000
+      ],
+      "depths": [
+        0.5
+      ],
+      "delivery": "repo"
+    }
+  ]
+}

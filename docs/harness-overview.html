@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="icon" href="data:,">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SubQ Harness Overview</title>
+<meta name="claude:search" content="An overview of a Pi coding-agent harness: how a cost-aware router picks and fails over between AI models, how safety guards and one budget ledger work, and how one GitHub repo configures every machine. Diagrams of the request path and the deployment, plus reference tables of config files, modes and commands. A system architecture explainer.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Sofia+Sans+Condensed:wght@700;800&display=swap">
+<style>
+/* VOICE work: a technical explainer shown to the person who runs it
+   IDEA an annual-report spread for a system: one finding, one big mechanism drawing, then the ledger of parts
+   PICTURE the request path as three lanes (route, guard, count) with the failover loop in vermilion
+   COLOUR white ground, black ink, vermilion #ff4a1c for the chosen path; night vermilion on #120d0b
+   TYPE Sofia Sans Condensed 800 display + Instrument Sans text
+   LAYOUT title and key figures across the top, the lane diagram full width beneath; phone: title, diagram (scrolls sideways), figures */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#120d0b);--ink:light-dark(#111111,#f3ece8);--soft:light-dark(#5c5552,#b3a8a2);--rule:light-dark(#e6e1de,#33271f);--v:#ff4a1c;--lane:light-dark(#f6f2ef,#1c1512);--lane2:light-dark(#fff1ec,#2a1610)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink)}
+body{font:16px/1.55 "Instrument Sans",system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1,h2{font-family:"Sofia Sans Condensed","Arial Narrow",sans-serif;font-weight:800;letter-spacing:-.02em;line-height:1.05;margin:0;text-wrap:balance}
+h1{font-size:clamp(34px,5vw,52px);max-width:16ch}
+h2{font-size:clamp(26px,3vw,34px);margin-bottom:14px}
+h3{font-size:17px;margin:0 0 6px}
+p{margin:0 0 12px;max-width:70ch}
+.top{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:32px;align-items:end;border-bottom:1px solid var(--rule);padding-bottom:22px}
+.lede{font-size:17px;color:var(--soft);margin-top:14px}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(9.5em,1fr));gap:14px 18px}
+.fig1 b{display:block;font-family:"Sofia Sans Condensed","Arial Narrow",sans-serif;font-size:clamp(26px,3vw,34px);font-weight:800;line-height:1}
+.fig1 span{font-size:14px;color:var(--soft)}
+.fig1 b.v{color:var(--v)}
+.scroll{overflow-x:auto}
+.diagram{margin:22px 0 0}
+.diagram svg{display:block;width:100%;min-width:880px;height:auto;color:var(--ink)}
+figcaption{font-size:14px;color:var(--soft);margin-top:10px;max-width:90ch}
+.nav{display:flex;gap:8px 18px;flex-wrap:wrap;font-size:14px;margin-top:18px}
+.nav a{color:var(--ink);text-decoration:none;border-bottom:1px solid var(--rule)}
+.nav a:hover{border-color:var(--v)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:22px 32px}
+.card h3 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--v);margin-right:8px;vertical-align:1px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--rule)}
+th{font-weight:600;font-size:14px;color:var(--soft)}
+td code,p code,li code{font-family:ui-monospace,Consolas,monospace;font-size:13.5px;overflow-wrap:anywhere}
+.tag{display:inline-block;font-size:12.5px;padding:1px 8px;border-radius:99px;border:1px solid var(--rule);white-space:nowrap}
+.tag.live{background:var(--v);border-color:var(--v);color:#fff}
+.tag.you{border-color:var(--v);color:var(--v)}
+ul{margin:0;padding-left:20px}
+li{margin:4px 0}
+.timeline{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border:1px solid var(--rule);border-radius:6px;overflow:hidden;margin:6px 0 8px}
+.timeline div{padding:12px 14px}
+.timeline .a{background:var(--v);color:#fff}
+.timeline b{display:block;font-size:15px}
+.timeline span{font-size:14px}
+footer{font-size:14px;color:var(--soft)}
+@media(max-width:820px){.top{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:8px;border:0;padding:3px 0}.stack td::before{content:attr(data-l);color:var(--soft);font-size:12.5px}.timeline{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+
+<section class="band"><div class="wrap">
+  <div class="top">
+    <div>
+      <h1>One router, one budget, every machine from one repo</h1>
+      <p class="lede">Every request goes through <code>subq-router/auto</code>. Snap 1.3 scores each allowed model; the cheapest likely success goes first, the next one takes over on a provider error, and every dollar lands in one ledger. One private GitHub repo configures this PC and every Pots machine.</p>
+    </div>
+    <div class="figs">
+      <div class="fig1"><b class="v">subq-only</b><span>mode until its saved date, then auto</span></div>
+      <div class="fig1"><b>10</b><span>roster models, cheap to frontier (per-machine keys decide which are usable)</span></div>
+      <div class="fig1"><b>$50</b><span>session cap: root, subagents, advisor, Snap</span></div>
+      <div class="fig1"><b>~$0.00005</b><span>Snap cost per routed turn (catalog price)</span></div>
+      <div class="fig1"><b>CI</b><span>runs every suite on a self-hosted Linux runner and a self-hosted Windows PC</span></div>
+      <div class="fig1"><b>22.8K</b><span>prompt tokens of fixed overhead per request (measured; heavy MCP tools deferred)</span></div>
+    </div>
+  </div>
+
+  <figure class="diagram">
+    <div class="scroll">
+    <svg viewBox="0 0 1180 520" role="img" aria-label="Request path: a prompt passes the harness mode allow-list, Snap scores every allowed model, a cost ranking orders them, and the first model is called; transient errors cool that model down and fail over to the next. Tool calls pass the risk gate. All spend flows into one budget ledger.">
+      <defs>
+        <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+        <marker id="arv" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#ff4a1c"/></marker>
+      </defs>
+      <!-- lanes -->
+      <rect x="0" y="0" width="1180" height="232" fill="var(--lane2)"/>
+      <rect x="0" y="232" width="1180" height="150" fill="var(--lane)"/>
+      <rect x="0" y="382" width="1180" height="138" fill="var(--lane2)"/>
+      <g font-family="Sofia Sans Condensed, Arial Narrow, sans-serif" font-weight="800" font-size="20" fill="currentColor">
+        <text x="18" y="32">Route</text><text x="18" y="262">Guard</text><text x="18" y="412">Count</text>
+      </g>
+      <g font-size="13" fill="var(--soft)">
+        <text x="18" y="52">every model request</text><text x="18" y="282">every tool call</text><text x="18" y="432">every dollar, once</text>
+      </g>
+
+      <!-- route stations -->
+      <g font-size="14" fill="currentColor" stroke="currentColor">
+        <rect x="140" y="70" width="140" height="96" rx="8" fill="var(--bg)" stroke-width="1.5"/>
+        <rect x="320" y="70" width="160" height="96" rx="8" fill="var(--bg)" stroke-width="1.5"/>
+        <rect x="520" y="70" width="160" height="96" rx="8" fill="var(--bg)" stroke-width="1.5"/>
+        <rect x="720" y="70" width="170" height="96" rx="8" fill="var(--bg)" stroke-width="1.5"/>
+        <rect x="930" y="70" width="230" height="96" rx="8" fill="var(--bg)" stroke="#ff4a1c" stroke-width="2.5"/>
+      </g>
+      <g font-size="14" fill="currentColor" text-anchor="middle">
+        <text x="210" y="100" font-weight="600">Prompt</text><text x="210" y="122">you, or a subagent</text><text x="210" y="142" fill="var(--soft)">agent hint if any</text>
+        <text x="400" y="100" font-weight="600">Harness mode</text><text x="400" y="122">allow-list of models</text><text x="400" y="142" fill="var(--soft)">auto · subq-only · pin</text>
+        <text x="600" y="100" font-weight="600">Snap 1.3</text><text x="600" y="122">yes/no per model</text><text x="600" y="142" fill="var(--soft)">p(success), turns</text>
+        <text x="805" y="100" font-weight="600">Cost ranking</text><text x="805" y="122">price × turns ÷ p</text><text x="805" y="142" fill="var(--soft)">floor 0.6 · promo $0</text>
+        <text x="1045" y="100" font-weight="600">Model call</text><text x="1045" y="122">savant · haiku · sonnet</text><text x="1045" y="142" fill="var(--soft)">opus · fable · DeepInfra</text>
+      </g>
+      <g stroke="currentColor" stroke-width="1.5" fill="none" marker-end="url(#ar)">
+        <line x1="280" y1="118" x2="316" y2="118"/><line x1="480" y1="118" x2="516" y2="118"/><line x1="680" y1="118" x2="716" y2="118"/><line x1="890" y1="118" x2="926" y2="118"/>
+      </g>
+      <!-- failover loop -->
+      <path id="loop" d="M1045,166 C1045,214 805,214 805,170" fill="none" stroke="#ff4a1c" stroke-width="2.5" marker-end="url(#arv)"/>
+      <text x="925" y="216" font-size="13" fill="#ff4a1c" text-anchor="middle" font-weight="600">429 · overload · 5xx · network → cool down, next model</text>
+      <circle id="token" r="5" fill="#ff4a1c"><animateMotion id="ride" dur="6s" repeatCount="indefinite"><mpath href="#loop"/></animateMotion></circle>
+      <path d="M1160,96 C1176,96 1176,140 1162,140" fill="none" stroke="currentColor" stroke-width="1.5" marker-end="url(#ar)"/>
+      <text x="1170" y="62" font-size="12.5" fill="var(--soft)" text-anchor="end">follow-ups stay on the same model</text>
+
+      <!-- guard lane -->
+      <g font-size="14" fill="currentColor" stroke="currentColor">
+        <rect x="140" y="300" width="160" height="62" rx="8" fill="var(--bg)" stroke-width="1.5"/>
+        <rect x="340" y="300" width="170" height="62" rx="8" fill="var(--bg)" stroke-width="1.5"/>
+        <rect x="550" y="300" width="170" height="62" rx="8" fill="var(--bg)" stroke-width="1.5"/>
+        <rect x="760" y="300" width="190" height="62" rx="8" fill="var(--bg)" stroke="#ff4a1c" stroke-width="2.5"/>
+        <rect x="990" y="300" width="170" height="62" rx="8" fill="var(--bg)" stroke-width="1.5"/>
+      </g>
+      <g font-size="14" fill="currentColor" text-anchor="middle">
+        <text x="220" y="326" font-weight="600">Catastrophic?</text><text x="220" y="346" fill="var(--soft)">always blocked</text>
+        <text x="425" y="326" font-weight="600">Risky pattern?</text><text x="425" y="346" fill="var(--soft)">no → runs, no Snap</text>
+        <text x="635" y="326" font-weight="600">Snap risk score</text><text x="635" y="346" fill="var(--soft)">0–3, down = 2.5</text>
+        <text x="855" y="326" font-weight="600">≥ 1.8: confirm</text><text x="855" y="346" fill="var(--soft)">headless → blocked</text>
+        <text x="1075" y="326" font-weight="600">Loop · churn · verify</text><text x="1075" y="346" fill="var(--soft)">failures re-rank</text>
+      </g>
+      <g stroke="currentColor" stroke-width="1.5" fill="none" marker-end="url(#ar)">
+        <line x1="300" y1="331" x2="336" y2="331"/><line x1="510" y1="331" x2="546" y2="331"/><line x1="720" y1="331" x2="756" y2="331"/>
+      </g>
+      <path d="M1075,300 C1075,250 900,250 860,172" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ar)"/>
+      <text x="1010" y="252" font-size="12.5" fill="var(--soft)" text-anchor="middle">penalise model</text>
+
+      <!-- count lane -->
+      <g font-size="14" fill="currentColor" stroke="currentColor">
+        <rect x="140" y="446" width="150" height="54" rx="8" fill="var(--bg)" stroke-width="1.5"/>
+        <rect x="310" y="446" width="150" height="54" rx="8" fill="var(--bg)" stroke-width="1.5"/>
+        <rect x="480" y="446" width="150" height="54" rx="8" fill="var(--bg)" stroke-width="1.5"/>
+        <rect x="650" y="446" width="150" height="54" rx="8" fill="var(--bg)" stroke-width="1.5"/>
+        <rect x="900" y="430" width="260" height="78" rx="8" fill="#ff4a1c" stroke="none"/>
+      </g>
+      <g font-size="14" text-anchor="middle">
+        <text x="215" y="478" fill="currentColor">Main turns</text>
+        <text x="385" y="478" fill="currentColor">Subagents, any depth</text>
+        <text x="555" y="478" fill="currentColor">Advisor · briefs</text>
+        <text x="725" y="478" fill="currentColor">Snap · cache warm</text>
+        <text x="1030" y="462" fill="#fff" font-weight="600">One budget ledger</text>
+        <text x="1030" y="484" fill="#fff">cap hit: tools blocked,</text>
+        <text x="1030" y="502" fill="#fff">routing stops, subagents stopped</text>
+      </g>
+      <path d="M800,473 L896,473" stroke="currentColor" stroke-width="1.5" fill="none" marker-end="url(#ar)"/>
+      <path d="M1100,166 L1100,232" stroke="currentColor" stroke-width="1.5" stroke-dasharray="5 4" fill="none"/>
+      <path d="M1100,382 L1100,426" stroke="currentColor" stroke-width="1.5" stroke-dasharray="5 4" fill="none" marker-end="url(#ar)"/>
+    </svg>
+    </div>
+    <figcaption>The request path inside every Pi session on this PC. Subagents run the same path: their agent file can ask for a tier (the reviewer asks for frontier), but the harness mode always wins. With SubQ-only on, only Savant passes the allow-list, so the Snap ranking call is skipped.</figcaption>
+  </figure>
+
+  <nav class="nav" aria-label="Sections">
+    <a href="#deploy">Deployment</a><a href="#files">Config files</a><a href="#modes">Modes and presets</a><a href="#controls">Safety and spend</a><a href="#commands">Commands</a><a href="#next">What's left</a>
+  </nav>
+</div></section>
+
+<section class="band" id="deploy" style="background:var(--lane)"><div class="wrap">
+  <h2>The repo configures every machine; secrets never leave the machine</h2>
+  <p>The repo <code>pi-subq-harness</code> holds the harness package, the config templates, the installer and the Pots kit. The installer merges templates into each machine's <code>~/.pi/agent</code> without overwriting what is already there, and Pi installs any new packages the next time it starts. Keys stay in each machine's <code>auth.json</code> or environment.</p>
+  <figure class="diagram">
+    <div class="scroll">
+    <svg viewBox="0 0 1180 330" role="img" aria-label="Deployment: the GitHub repo feeds CI and, through the installer, this development PC and separate Pots machines; secrets stay local to each machine.">
+      <defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+      <g stroke="currentColor" fill="var(--bg)" stroke-width="1.5">
+        <rect x="20" y="40" width="250" height="250" rx="10" stroke="#ff4a1c" stroke-width="2.5"/>
+        <rect x="430" y="20" width="330" height="140" rx="10"/>
+        <rect x="430" y="180" width="330" height="130" rx="10"/>
+        <rect x="900" y="40" width="260" height="110" rx="10"/>
+        <rect x="900" y="180" width="260" height="130" rx="10"/>
+      </g>
+      <g font-size="14" fill="currentColor">
+        <text x="40" y="72" font-weight="600" font-size="15">pi-subq-harness</text>
+        <text x="40" y="100">packages/subq-harness</text><text x="40" y="124">config/ templates</text><text x="40" y="148">install/ merge-config</text>
+        <text x="40" y="172">bin/ pi-rpc-worker</text><text x="40" y="196">pots/ kit</text><text x="40" y="220">docs/</text>
+        <text x="40" y="262" fill="var(--soft)">CI: tests, typecheck,</text><text x="40" y="280" fill="var(--soft)">secret scan of history</text>
+
+        <text x="450" y="50" font-weight="600" font-size="15">This PC (role: dev)</text>
+        <text x="450" y="76">settings · models · mcp · AGENTS.md</text>
+        <text x="450" y="100">harness loaded from the clone</text>
+        <text x="450" y="124">your own packages (machine-local)</text>
+        <text x="450" y="146" fill="var(--soft)">Pots install refuses here</text>
+
+        <text x="450" y="210" font-weight="600" font-size="15">Pots machine (role: pots)</text>
+        <text x="450" y="236">same CLI config, no UI packages</text>
+        <text x="450" y="260">bot: Savant, Slack + terminal</text>
+        <text x="450" y="284">triage every 15 min via Snap</text>
+
+        <text x="920" y="70" font-weight="600" font-size="15">Secrets (local only)</text>
+        <text x="920" y="96">auth.json, env keys</text>
+        <text x="920" y="120">MCP sign-ins</text>
+        <text x="920" y="140" fill="var(--soft)">never in the repo</text>
+
+        <text x="920" y="210" font-weight="600" font-size="15">Coding from Pots</text>
+        <text x="920" y="236">pi-rpc-worker in a worktree</text>
+        <text x="920" y="260">router + guards apply</text>
+        <text x="920" y="284">draft PR, you approve</text>
+      </g>
+      <g stroke="currentColor" stroke-width="1.5" fill="none" marker-end="url(#ar2)">
+        <path d="M270,120 C350,120 350,90 426,90"/>
+        <path d="M270,210 C350,210 350,245 426,245"/>
+        <path d="M896,95 L764,95"/>
+        <path d="M896,215 L764,215"/>
+        <path d="M760,265 L896,265"/>
+      </g>
+      <g font-size="12.5" fill="var(--soft)" text-anchor="middle">
+        <text x="348" y="104">install.ps1 · merge</text><text x="348" y="232">install-pots + merge</text>
+        <text x="830" y="86">read at runtime</text><text x="830" y="206">read at runtime</text><text x="830" y="282">coding tasks</text>
+      </g>
+    </svg>
+    </div>
+    <figcaption>Updating a machine is <code>git pull</code> plus re-running the installer; a second run reports no changes. Pots machines need Node 24 and a non-admin account of their own.</figcaption>
+  </figure>
+</div></section>
+
+<section class="band" id="files"><div class="wrap">
+  <h2>What each file controls, and who changes it</h2>
+  <div class="scroll">
+  <table class="stack">
+    <thead><tr><th>File in ~/.pi/agent</th><th>Controls</th><th>Installer rule</th><th>Status</th></tr></thead>
+    <tbody id="files-body"></tbody>
+  </table>
+  </div>
+</div></section>
+
+<section class="band" id="modes" style="background:var(--lane)"><div class="wrap">
+  <h2>Modes decide where money may go; presets decide how to route</h2>
+  <div class="timeline" aria-label="Mode timeline">
+    <div class="a"><b>Now (saved mode)</b><span>subq-only, SubQ priced at $0</span></div>
+    <div><b>From Dec 14</b><span>auto: every configured model, catalog prices</span></div>
+  </div>
+  <div class="cols">
+    <div>
+      <h3>Harness modes</h3>
+      <table><tbody id="modes-body"></tbody></table>
+    </div>
+    <div>
+      <h3>Presets (main conversation)</h3>
+      <table><tbody id="presets-body"></tbody></table>
+    </div>
+  </div>
+</div></section>
+
+<section class="band" id="controls"><div class="wrap">
+  <h2>Safety and spend controls, all on by default</h2>
+  <div class="cols" id="controls-body"></div>
+</div></section>
+
+<section class="band" id="commands" style="background:var(--lane)"><div class="wrap">
+  <h2>Commands you will use</h2>
+  <div class="scroll"><table class="stack"><thead><tr><th>Command</th><th>What it does</th></tr></thead><tbody id="cmd-body"></tbody></table></div>
+</div></section>
+
+<section class="band" id="next"><div class="wrap">
+  <h2>What's left to reach the finished picture</h2>
+  <div class="cols" id="next-body"></div>
+  <footer style="margin-top:28px">Figures are from this build on 2026-12-07: the roster and prices in models.json and the router, and the overhead from a live Savant request.</footer>
+</div></section>
+
+<script>
+{
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const tag=t=>`<span class="tag ${t==='Live'?'live':t==='Your step'?'you':''}">${esc(t)}</span>`;
+const files=[
+ ["settings.json","Default model (subq-router/auto), packages, retries (5, 1s), cache warming, notices, Savant compaction, harness budget, mode, price overrides","Merged: template keys set, your mode and caps kept, retired packages removed","Live"],
+ ["models.json","Providers and prices: SubQ Savant (4M, images), DeepSeek direct, DeepInfra DeepSeek, MiMo, Kimi, GLM (1M each)","Merged by provider and model id; keys are env references","Live"],
+ ["mcp.json","GitHub, Playwright, Chrome DevTools, Notion, Slack; read lazily by the CLI and natively by Pots","New servers added; existing ones never overwritten","Live"],
+ ["AGENTS.md","Static working rules for every session","Only the block between harness markers changes","Live"],
+ ["extensions/usage-footer.ts","Footer lines for main and subagent spend (TUI only)","Copied if missing","Live"],
+ ["subq-harness/roster.json","Optional: model descriptions and priors Snap sees","Not written; defaults in code until you tune","Optional"],
+ ["state/machine-role.json","dev or pots; the Pots installer refuses a dev machine","Written by --role","Live"],
+ ["state/subq-router.jsonl","Every routing decision, for /router stats","Runtime log","Live"],
+ ["auth.json","Your keys","Never read or written by the installer","Your step"]];
+document.getElementById("files-body").innerHTML=files.map(r=>`<tr><td><code>${esc(r[0])}</code></td><td>${esc(r[1])}</td><td>${esc(r[2])}</td><td>${tag(r[3])}</td></tr>`).join("");
+const modes=[["auto","Every configured model, ranked by cost per success"],["subq-only","SubQ only; Snap skipped when one model fits"],["providers a,b","Only the providers you list"],["pin p/model","One model, no failover"]];
+document.getElementById("modes-body").innerHTML=modes.map(m=>`<tr><td><code>${esc(m[0])}</code></td><td>${esc(m[1])}</td></tr>`).join("");
+const presets=[["fast_direct","Cheapest capable model first"],["savant_anchor","Keep the main thread on Savant"],["frontier_lead","Frontier first; /tier3 picks which"],["pure_subq_audit","SubQ only and read-only"],["browser_qa","Image-capable models only"],["plan_readonly","Writes only to _workspace/"]];
+document.getElementById("presets-body").innerHTML=presets.map(m=>`<tr><td><code>${esc(m[0])}</code></td><td>${esc(m[1])}</td></tr>`).join("");
+const controls=[
+ ["Failover","Rate limits, overloads, 5xx and network errors move to the next ranked model; Retry-After sets an exact cooldown; quota and auth errors cool a model for an hour at the next turn."],
+ ["Risk gate","Catastrophic commands are always blocked. Risky ones (force push, recursive delete, remote scripts, secrets, publish) get a Snap score; 1.8 or more needs your confirmation, and headless runs block."],
+ ["Budget ledger","Main turns, every subagent, the advisor, delegate briefs, Snap and cache pings count once against the session cap. At the cap, tools stop, routing stops and running subagents are stopped."],
+ ["Capability signals","Repeated failing commands, file churn, two failed verify runs or a gate escalation lower that model's score for the next ranking."],
+ ["Savant at scale","Prompts of 500K+ tokens take a cross-process lease (4.5M cap) and get up to four 10-minute cache-warm pings."],
+ ["Subagents","Children run the same guards against the shared ledger and mode; the orchestrator lock never blocks a coder subagent."],
+ ["Sandbox (opt-in)","With subqHarness.sandbox or SUBQ_SANDBOX set, bash and the file tools run under bubblewrap: the tree read-only, the working directory and temp dir writable (plus any sandboxWritable paths), network kept unless asked otherwise. Off by default, and the verify tool runs under it too."]];
+document.getElementById("controls-body").innerHTML=controls.map(c=>`<div class="card"><h3><span class="dot"></span>${esc(c[0])}</h3><p>${esc(c[1])}</p></div>`).join("");
+const cmds=[["/harness-mode (or /mode)","Picker, or auto · subq-only · providers · pin · a preset, with --until and --save"],["/tier3","Choose which frontier model leads escalations"],["/budget","Show or set the spend cap"],["/harness-status","Spend by source, cap, turns, mode"],["/router","Last ranking and cooldowns; stats; fail; floor"],["/router-ui","Local control panel in your browser, one-time token"],["/orchestrator","Main-session write lock on or off"],["verify (tool)","Runs the project's checks; failures re-rank models"],["delegate_distilled_brief (tool)","One-shot answer from the best allowed specialist"]];
+document.getElementById("cmd-body").innerHTML=cmds.map(c=>`<tr><td><code>${esc(c[0])}</code></td><td>${esc(c[1])}</td></tr>`).join("");
+const next=[
+ ["Build work",["Deploy the srt sandbox on canary boxes","Add the second provider key for a real routing comparison","Google Chat adapter for Pots, built with this harness (later track)"]],
+ ["Your steps",["Add DEEPINFRA_API_KEY to unlock DeepSeek, MiMo, Kimi and GLM","Provision Pots machines, then pots init, logins and Slack","GITHUB_MCP_TOKEN, /mcp-auth notion; Slack MCP needs a Slack app","Optional: point the advisor at Savant while SubQ-only is on"]],
+ ["Known issues",["Pi on Windows can crash at exit with a libuv assertion (Pi core, not the harness)","Pi 1.8 waits on a piped stdin in JSON mode; close stdin in scripts","advisor-pi's status line contains color codes"]]];
+document.getElementById("next-body").innerHTML=next.map(n=>`<div class="card"><h3><span class="dot"></span>${esc(n[0])}</h3><ul>${n[1].map(i=>`<li>${esc(i)}</li>`).join("")}</ul></div>`).join("");
+}
+</script>
+<script>
+{
+const label=()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}};
+label();
+new MutationObserver(label).observe(document.body,{childList:true,subtree:true});
+if(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches){const r=document.getElementById('ride');const t=document.getElementById('token');if(r)r.remove();if(t){t.setAttribute('cx','1045');t.setAttribute('cy','166')}}
+}
+</script>
+</body>
+</html>

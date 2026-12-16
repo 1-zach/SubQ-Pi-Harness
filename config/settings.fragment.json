@@ -1,0 +1,59 @@
+{
+  "//": "Merged into ~/.pi/agent/settings.json by install/merge-config.mjs. {{HARNESS_PACKAGE}} becomes this clone's packages/subq-harness path. packagesUi are skipped for the pots profile. packagesExtras groups are never installed by default: add them with --extras a,b (install.ps1 -Extras a,b); a later run without the flag keeps them. See docs/box-bootstrap.md.",
+  "packages": [
+    "npm:pi-mcp-adapter@7.0.1",
+    "npm:pi-lsp@0.1.9",
+    "npm:pi-agent-browser-native@0.9.23",
+    "npm:pi-web-access@0.48.0",
+    "npm:@tintinweb/pi-subagents@0.26.3",
+    {
+      "source": "git:github.com/luongnv89/pi-extensions@fd984ad4969c6d71f028225dc2cf351f9768ae30",
+      "extensions": ["extensions/advisor-pi/src/index.ts"],
+      "skills": [],
+      "prompts": [],
+      "themes": []
+    },
+    "{{HARNESS_PACKAGE}}"
+  ],
+  "packagesUi": [
+    "npm:@thinkrail/pi-ask-user-question@0.3.0",
+    "npm:@thinkrail/pi-visualize@0.3.0",
+    "npm:@thinkrail/pi-next-steps@0.1.1",
+    "npm:pi-anywhere@0.6.0"
+  ],
+  "skillsExtras": {
+    "trailofbits": "skills-ccbysa/trailofbits"
+  },
+  "packagesExtras": {
+    "pi-lens": ["npm:pi-lens@4.6.1"],
+    "context-mode": ["npm:context-mode@2.2.14"],
+    "ponytail": ["git:github.com/DietrichGebert/ponytail@v5.3.3"],
+    "compound-engineering": ["git:github.com/EveryInc/compound-engineering-plugin@compound-engineering-v3.40.0"],
+    "pstack": [
+      {
+        "source": "git:github.com/michael-denyer/pstack-claude@v0.9.185",
+        "extensions": [],
+        "prompts": [],
+        "themes": []
+      }
+    ],
+    "plannotator": ["npm:@plannotator/pi-extension@0.29.29"],
+    "github-tools": ["npm:@gotgenes/pi-github-tools@6.1.1"]
+  },
+  "extensions": ["-builtin:mcp"],
+  "defaultProvider": "subq-router",
+  "defaultModel": "auto",
+  "defaultThinkingLevel": "medium",
+  "retry": { "maxRetries": 5, "baseDelayMs": 1000 },
+  "cacheWarming": "streaming",
+  "notices": { "cacheMisses": true, "cacheWarming": true, "compactionCosts": true },
+  "compaction": {
+    "modelOverrides": {
+      "subq/subq-savant-1.4": { "reserveTokens": 2000000, "keepRecentTokens": 200000 }
+    }
+  },
+  "subqHarness": {
+    "budgetUsd": 50,
+    "priceOverrides": [{ "provider": "subq", "until": "2026-12-13", "factor": 0 }]
+  }
+}

@@ -1,0 +1,4 @@
+# Vendored scripts run under bash/node/python on Linux boxes: keep LF on every checkout.
+*.cjs text eol=lf
+*.py text eol=lf
+executing-plans/scripts/* text eol=lf

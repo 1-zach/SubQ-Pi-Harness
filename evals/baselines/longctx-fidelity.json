@@ -1,0 +1,134 @@
+{
+  "suite": "longctx-fidelity",
+  "runId": "longctx-fidelity-2026-12-12",
+  "gitSha": "1c44635",
+  "createdAt": "2026-12-12T23:07:23.666Z",
+  "models": {
+    "subq/subq-savant-1.4": {
+      "passRate": 1,
+      "scored": 29,
+      "passed": 29,
+      "costUsd": 0,
+      "costPerPass": 0,
+      "cases": {
+        "lc-needle-16K-d50-command-s5151r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-needle-64K-d50-command-s5151r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-needle-256K-d50-command-s5151r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-multihop-16K-d50-command-s5151r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-multihop-64K-d50-command-s5151r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-latest-256K-d50-command-s5151r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-multihop-256K-d50-command-s5151r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-count-64K-d50-command-s5151r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-count-256K-d50-command-s5151r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-latest-16K-d50-command-s5151r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-set-64K-d50-command-s5151r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-latest-64K-d50-command-s5151r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-count-16K-d50-command-s5151r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-abstain-64K-d50-command-s5151r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-set-16K-d50-command-s5151r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-set-256K-d50-command-s5151r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-ordinal-64K-d50-command-s5151r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-ordinal-256K-d50-command-s5151r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-needle-64K-d50-command-s5152r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-needle-256K-d50-command-s5152r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-ordinal-16K-d50-command-s5151r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-abstain-16K-d50-command-s5151r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-abstain-256K-d50-command-s5151r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-count-64K-d50-command-s5152r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-count-256K-d50-command-s5152r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-set-64K-d50-command-s5152r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-set-256K-d50-command-s5152r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-ordinal-64K-d50-command-s5152r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "lc-ordinal-256K-d50-command-s5152r0": {
+          "n": 1,
+          "passRate": 1
+        }
+      },
+      "effectiveContextTokens": 262144
+    }
+  }
+}

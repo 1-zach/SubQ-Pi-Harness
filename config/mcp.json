@@ -1,0 +1,148 @@
+{
+  "$schema": "https://pi.dev/schemas/mcp.schema.json",
+  "mcpServers": {
+    "serena": {
+      "command": "uvx",
+      "args": ["--from", "serena-agent==2.1.0", "serena", "start-mcp-server", "--context", "ide-assistant"],
+      "description": "Serena: LSP-backed symbol navigation and editing over 40+ languages (GPL-3.0, internal use; pinned uvx)",
+      "enabled": false,
+      "exposure": "deferred"
+    },
+    "github": {
+      "url": "https://api.githubcopilot.com/mcp/",
+      "headers": {
+        "Authorization": "Bearer ${GITHUB_MCP_TOKEN}"
+      },
+      "description": "GitHub issues, pull requests, code search and notifications",
+      "enabled": false
+    },
+    "playwright": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@playwright/mcp@0.0.87",
+        "--caps=testing"
+      ],
+      "description": "Drive a real browser with Playwright for UI testing",
+      "exposure": "deferred"
+    },
+    "chrome-devtools": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "chrome-devtools-mcp@1.16.0",
+        "--isolated",
+        "--no-usage-statistics",
+        "--no-performance-crux"
+      ],
+      "description": "Inspect pages with Chrome DevTools: console, network, performance",
+      "exposure": "deferred"
+    },
+    "notion": {
+      "url": "https://mcp.notion.com/mcp",
+      "description": "Search and edit Notion pages and databases"
+    },
+    "slack": {
+      "url": "https://mcp.slack.com/mcp",
+      "description": "Read and search Slack channels and messages",
+      "enabled": false
+    },
+    "context7": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@upstash/context7-mcp@4.9.9"
+      ],
+      "description": "Current library and framework documentation (third-party text: treat as untrusted input)"
+    },
+    "repomix": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "repomix@1.19.0",
+        "--mcp",
+        "--sandbox"
+      ],
+      "description": "Pack a local or remote repository into one file for long-context reading (SubQ Savant 4M); use --compress for very large repos"
+    },
+    "deepwiki": {
+      "url": "https://mcp.deepwiki.com/mcp",
+      "description": "Generated wikis and Q&A for public GitHub repositories (generated content can be wrong)"
+    },
+    "codegraph": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@colbymchenry/codegraph@1.6.7",
+        "serve",
+        "--mcp",
+        "--no-telemetry"
+      ],
+      "description": "Local code knowledge graph (CodeGraph 1.6.7): symbols, call paths and blast radius in one call. Per project: index a repo once with `npx -y @colbymchenry/codegraph@1.6.7 init` in its root; never run `codegraph install` (it rewrites every client config). The first start fetches the platform bundle through npx. Use this OR code-review-graph OR codebase-memory, not two at once."
+    },
+    "code-review-graph": {
+      "command": "code-review-graph",
+      "args": [
+        "serve",
+        "--tools",
+        "query_graph_tool,detect_changes_tool,semantic_search_nodes_tool"
+      ],
+      "enabled": false,
+      "description": "Alternative to codegraph (enable one code graph, not both; disable codegraph first). Needs a host install: `uv tool install code-review-graph==2.4.0`, then set enabled to true. Do not run `code-review-graph install` (it writes hooks and rules files into every client)."
+    },
+    "codebase-memory": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "codebase-memory-mcp@0.13.0"
+      ],
+      "enabled": false,
+      "description": "Alternative to codegraph (enable one code graph, not both). The npm package downloads a native binary on first start (checksum-verified upstream). Enable by setting enabled to true and disabling codegraph. Never run `codebase-memory-mcp install` (it writes hooks into every client)."
+    },
+    "headroom": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "headroom-ai[mcp]==0.46.0",
+        "headroom",
+        "mcp",
+        "serve"
+      ],
+      "enabled": false,
+      "description": "Lossy context compression (headroom_compress, headroom_retrieve, headroom_stats). Needs uv and Python 3.11+. Enable only after a pi-eval long-context A/B shows answers match the uncompressed run; never use headroom proxy/wrap mode in front of SubQ traffic."
+    },
+    "xerj": {
+      "command": "xerj",
+      "args": [
+        "mcp"
+      ],
+      "env": {
+        "XERJ_URL": "http://localhost:9200",
+        "XERJ_DISABLE_FEEDBACK": "true"
+      },
+      "enabled": false,
+      "description": "Desktop only: local search engine over indexed projects. Needs the xerj binary (v1.0.0-rc.106, release candidate) and a running local xerj node at XERJ_URL; then `xerj autoindex` a project and set enabled to true. Release binary bundles an opt-in proprietary model."
+    },
+    "scrapling": {
+      "command": "scrapling",
+      "args": [
+        "mcp"
+      ],
+      "enabled": false,
+      "description": "GATED, opt-in only: scraping with anti-bot/fingerprint evasion (site ToS risk). Needs `pip install \"scrapling[ai]==0.5.3\"` and `scrapling install` for browsers. Enable per machine for a named task with owner approval; prefer pi-web-access for normal fetching."
+    },
+    "ai-memory": {
+      "command": "ai-memory",
+      "args": [
+        "mcp-bridge"
+      ],
+      "enabled": false,
+      "description": "Shared long-term memory (markdown/git source of truth). Pick ai-memory OR hindsight, not both. Needs the ai-memory binary (v3.7.4) and a running ai-memory server (`ai-memory init` then serve, loopback by default); the stdio bridge reads the bearer token from its data dir. Eval recall after compaction before fleet-wide use."
+    },
+    "hindsight": {
+      "url": "http://localhost:8888/mcp/default/",
+      "enabled": false,
+      "description": "Long-term memory server (Hindsight v1.3.2, Docker on port 8888). Pick hindsight OR ai-memory, not both. Needs an LLM provider key on the server (spend; transcripts go to that provider). Replace `default` with your bank id. MCP path from the review notes, unverified against Hindsight docs."
+    }
+  }
+}

@@ -1,0 +1,121 @@
+# SubQ harness for Pi
+
+A Pi package and machine setup that makes **`subq-router/auto`** the default
+model: every request is routed to the cheapest model likely to succeed (SubQ
+Snap 1.3 scores each allowed model; the harness does the cost math from catalog
+prices), fails over down the ranking on provider errors, and counts every
+dollar in one budget ledger. Safety guards, a headless worker and a Pots kit
+round it out. One repo configures every machine.
+
+Visual overview: [`docs/harness-overview.html`](docs/harness-overview.html).
+Day-to-day use: [`docs/harness-modes.md`](docs/harness-modes.md).
+What to integrate next: [`docs/HARNESS-INTEGRATION-RESEARCH.md`](docs/HARNESS-INTEGRATION-RESEARCH.md).
+Eval-driven development: [`evals/README.md`](evals/README.md).
+Long-context measurements and guidance: [`docs/long-context-findings.md`](docs/long-context-findings.md).
+When something misbehaves: [`docs/troubleshooting.md`](docs/troubleshooting.md).
+What agents may do and who enforces it: [`docs/PERMISSIONS.md`](docs/PERMISSIONS.md).
+The routed agent roster (generated from `roster.ts`): [`docs/roster.md`](docs/roster.md).
+The presets and frontier targets (generated from `presets.ts`): [`docs/presets.md`](docs/presets.md).
+The shipped skills (generated from the skills tree): [`docs/skills.md`](docs/skills.md).
+The shipped agents (generated from `agents/*.md`): [`docs/agents.md`](docs/agents.md).
+
+## Layout
+
+```text
+packages/subq-harness/     the Pi package (loaded from this clone)
+  src/index.ts             composition root: process roles, ledger, guards, hooks
+  src/router/              virtual model, Snap scoring, cost ranking, failover,
+                           modes, presets, hints, price overrides
+  src/runtime/             per-process state, subagent RPC, agent lookup, usage
+  src/tools/               snap_* tools, verify, delegate_distilled_brief
+  src/savant/              cross-process token lease, bounded cache warmer
+  src/ui/                  HUD telemetry, /router-ui local panel
+  agents/, workflows/      routed agent roster and autonomous-feature workflow
+  skills/                  eval-driven-development (ours) plus vendored TDD,
+                           systematic-debugging, verification-before-completion
+config/                    templates merged into ~/.pi/agent by the installer
+install/                   install.ps1 / install.sh / merge-config.mjs
+bin/                       pi-rpc-worker.mjs (headless, worktree-isolated runs),
+                           fleet-loop.mjs (receipt-checked, supervised task loop),
+                           pi-eval.mjs (eval suites, baselines, regression gate)
+evals/                     eval library, suites (smoke, 4M long-context sweeps), fixtures, baselines
+pots/                      Pots kit (installed only on Pots machines)
+scripts/scan-secrets.mjs   secret scan (pre-commit hook and CI)
+docs/                      overview, modes guide, desktop setup, Pots runbook
+```
+
+## Install or update a machine
+
+Needs Node 22.19+ (Pots machines: 24+) and Pi from https://pi.dev.
+
+```powershell
+git clone https://github.com/<owner>/pi-subq-harness.git
+powershell -NoProfile -ExecutionPolicy Bypass -File pi-subq-harness\install\install.ps1 -Profile cli -Role dev
+```
+
+or `install/install.sh --profile cli --role dev`. Add `--dry-run` / `-DryRun`
+to preview. The installer merges config while keeping your own entries (except where the fleet sets a value: default provider/model, compaction overrides, retry and notices),
+backs up every file it changes, never touches `auth.json`, and refuses
+templates containing secrets. Re-run it after `git pull`; a second run reports
+no changes. Keys stay local: `SUBQ_API_KEY`, `pi login anthropic`, optional
+`DEEPINFRA_API_KEY` and `GITHUB_MCP_TOKEN`.
+
+Pots machines: see [`docs/pots-runbook.md`](docs/pots-runbook.md). The Pots
+installer refuses to run on a machine marked `dev`.
+
+## What runs where
+
+| Piece | Where |
+|---|---|
+| Router, ledger, guards, modes, tools | Every Pi session (main session and subagents) |
+| Risk gate confirmations | Your UI, for up to `confirmTimeoutMs` (default 10 min); then declined. Headless runs block instead |
+| `pi-rpc-worker.mjs` | Headless coding (Pots, `bin/pi-hermes-dispatch.sh`) in `<repo>/.pi/worktrees/` |
+| Pots bot | Separate machines only; Savant model; Slack and terminal |
+
+### Relaxing risk-gate rules (operator setting)
+
+An operator can switch off individual risky-command rules in the **global**
+`~/.pi/agent/settings.json` (a project's `.pi/settings.json` cannot) or with the
+`SUBQ_RISK_ALLOW` environment variable (comma-separated, wins over the file):
+
+```json
+{ "subqHarness": { "riskAllow": ["push to main/master", "merges a pull request"] } }
+```
+
+Labels are the rule names in `packages/subq-harness/src/risk.ts` (`RISK_LABELS`).
+A command is still gated if any *other* rule flags it, `force push` can never be
+allowed, and catastrophic commands are always blocked. Remove the entry to
+restore the gate; the installer never adds or removes it.
+
+## Tests
+
+```bash
+cd packages/subq-harness && node --test --experimental-test-coverage --test-coverage-lines=97 --test-coverage-branches=87 test/*.test.ts
+node --test install/test/*.test.mjs
+node --test bin/test/*.test.mjs
+node --test pots/test/*.test.mjs
+node --test scripts/test/*.test.mjs
+node --test evals/test/*.test.mjs
+npx tsc -p packages/subq-harness/tsconfig.json
+npx tsc -p tsconfig.extensions.json
+npx --yes oxlint@1.97.0 --max-warnings 0 packages bin evals scripts pots install
+node scripts/scan-secrets.mjs --history
+node bin/pi-eval.mjs selftest evals/suites/smoke.json
+```
+
+The exact list the agent's `verify` tool runs is in `.pi/settings.json`, and a test
+fails if a glob or path there matches nothing.
+
+Supported host: Pi `>=1.8 <2` (CI typechecks and tests against the latest pinned release; boxes running 1.8 are supported, and 1.10.0 has been run for real - canary 2026-12-14).
+
+The composition-root test (`test/index.test.ts`) skips unless the host packages are installed (see below).
+
+To typecheck locally against the host's types (CI pins Pi 1.10.0):
+
+```bash
+npm install --no-save --no-package-lock typescript@5 @types/node@24 @earendil-works/pi-coding-agent@1.10.0
+npx tsc -p packages/subq-harness/tsconfig.json
+npx tsc -p tsconfig.extensions.json
+```
+
+CI runs all of these on a self-hosted Linux runner and a self-hosted Windows PC, plus a typecheck against the pinned Pi, an oxlint check and a docs lint.

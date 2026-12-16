@@ -1,0 +1,66 @@
+{
+  "_comment": "Pinned release binaries for CI. Each sha256 was checked against the vendor's own checksum file (trivy checksums.txt, uv *.sha256) or the GitHub release asset digest (harper) on 2026-12-11. To bump: change version, url and sha256 together, and verify the new digest from the vendor before committing.",
+  "trivy": {
+    "version": "0.77.0",
+    "bin": "trivy",
+    "linux-x64": {
+      "url": "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz",
+      "sha256": "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
+    },
+    "win32-x64": {
+      "url": "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_windows-64bit.zip",
+      "sha256": "a9edb7f1fa8cc1617368dc9012a949448f37e0649f3995028bf15d0915115ceb"
+    }
+  },
+  "harper-cli": {
+    "version": "3.4.0",
+    "bin": "harper-cli",
+    "linux-x64": {
+      "url": "https://github.com/Automattic/harper/releases/download/v3.4.0/harper-cli-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "7e6770372e3cb8add29c7923c0c2b8bec95ccb43fcbb5eadf7684caa53c2b98b"
+    },
+    "win32-x64": {
+      "url": "https://github.com/Automattic/harper/releases/download/v3.4.0/harper-cli-x86_64-pc-windows-msvc.zip",
+      "sha256": "116503f6ceef1cb7d562dfe46da9313109e9d66c0227f36330c3482cde11e1e3"
+    }
+  },
+  "uv": {
+    "version": "0.13.14",
+    "bin": "uv",
+    "linux-x64": {
+      "url": "https://github.com/astral-sh/uv/releases/download/0.13.14/uv-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "7102a7a85acbd33cd847451ead0b1e955ce28029e17ddb6bcc2bbc35f8fa2595"
+    },
+    "win32-x64": {
+      "url": "https://github.com/astral-sh/uv/releases/download/0.13.14/uv-x86_64-pc-windows-msvc.zip",
+      "sha256": "6590eab7ee7abf178b34ac8213e3b9ecff61c79c04a4f84cc381481cd0269113"
+    }
+  },
+  "oxlint": {
+    "version": "1.97.0",
+    "bin": "oxlint",
+    "linux-x64": {
+      "url": "https://github.com/oxc-project/oxc/releases/download/oxlint_v1.97.0/oxlint-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "4bec99880b5826776df4e1bf46f51c80258bd4807281e4bd6a0dba4212dbcef2",
+      "member": "oxlint-x86_64-unknown-linux-gnu"
+    },
+    "win32-x64": {
+      "url": "https://github.com/oxc-project/oxc/releases/download/oxlint_v1.97.0/oxlint-x86_64-pc-windows-msvc.zip",
+      "sha256": "0097705e1e54856565b37f09a36af6b67166f07db9dbcc607a3a440768961268"
+    }
+  },
+  "gitleaks": {
+    "version": "8.30.1",
+    "bin": "gitleaks",
+    "linux-x64": {
+      "url": "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz",
+      "sha256": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb",
+      "member": "gitleaks"
+    },
+    "win32-x64": {
+      "url": "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_windows_x64.zip",
+      "sha256": "d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e",
+      "member": "gitleaks.exe"
+    }
+  }
+}

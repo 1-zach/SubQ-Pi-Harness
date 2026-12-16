@@ -1,0 +1,201 @@
+name: ci
+on:
+  push:
+    branches-ignore: [fleet-mail]   # coordination branch: its commits must not trigger CI
+  pull_request:
+# Runners: a self-hosted Linux runner (`linux`) and a self-hosted Windows PC. Never the
+# GitHub-hosted runners: Actions minutes are not to be used.
+#
+# `test` and `oxlint` gate merges; every other job below is advisory (it has
+# `continue-on-error: true`), so a third-party tool cannot block a merge. Its
+# check still shows red when it finds something. Do not mark an advisory job as
+# required in branch protection until its "blocking when" note is met.
+# One runner (the Windows PC) serves every leg until Linux runner jobs are funded: a newer push to the
+# same branch or PR supersedes the older run instead of queueing behind it - but never on main,
+# where a cancelled run would leave the default branch with no verdict at all: a run on main
+# must finish, so red or green there means something.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [linux, [self-hosted, Windows, X64]]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Secret scan (full history)
+        run: node scripts/scan-secrets.mjs --history
+      - name: Install host packages (harness tests and typecheck)
+        run: npm install --no-save --no-package-lock typescript@5 @types/node@24 @earendil-works/pi-coding-agent@1.10.0
+      # The coverage floors are enforced on the linux leg only: they match the
+      # local verify gate (.pi/settings.json), where 97.9% lines / 86.2%
+      # branches were measured, and the single Windows runner is the scarce one.
+      - name: Harness unit tests with the coverage floor (linux)
+        if: matrix.os == 'linux'
+        working-directory: packages/subq-harness
+        run: node --test --experimental-test-coverage --test-coverage-lines=97 --test-coverage-branches=87 test/*.test.ts
+        env:
+          SUBQ_API_KEY: ci-dummy-key-never-used
+      - name: Harness unit tests (other runners)
+        if: matrix.os != 'linux'
+        working-directory: packages/subq-harness
+        run: node --test test/*.test.ts
+        env:
+          SUBQ_API_KEY: ci-dummy-key-never-used
+      # One command per step: on Windows the run shell is PowerShell, which only
+      # checks the exit code of the last native command in a multi-line script.
+      - name: Typecheck harness against the pinned Pi types
+        run: npx tsc -p packages/subq-harness/tsconfig.json
+      - name: Typecheck extensions against the pinned Pi types
+        run: npx tsc -p tsconfig.extensions.json
+      - name: Installer tests
+        run: node --test install/test/*.test.mjs
+      - name: RPC worker tests
+        run: node --test bin/test/*.test.mjs
+      - name: Pots kit tests
+        run: node --test pots/test/*.test.mjs
+      - name: Eval harness tests
+        run: node --test evals/test/*.test.mjs
+      - name: Eval suites self-test (oracle passes, no-op fails)
+        run: node bin/pi-eval.mjs selftest evals/suites/smoke.json evals/suites/longctx-sweep.json evals/suites/longctx-repo.json --filter "tag:ctx-64K,tag:ctx-256K,tag:smoke,tag:coding,tag:qa"
+      # The fidelity suite has only 16K/64K/256K cases (the repo suite has 256K and up), so it gets its own filter.
+      - name: Eval fidelity suite self-test
+        run: node bin/pi-eval.mjs selftest evals/suites/longctx-fidelity.json --filter "tag:ctx-64K"
+      - name: Secret scanner tests
+        run: node --test scripts/test/*.test.mjs
+
+  # earendil-works/pi canary: the same typecheck as `test`, but against the
+  # newest Pi release, so a breaking Pi release shows up before the 1.8.0 pin
+  # is bumped. Advisory forever by design: when it goes red, bump the pin in
+  # `test` (and fix the code) rather than making this job required.
+  pi-canary:
+    # advisory: main and PRs only, so box-branch pushes don't queue it on the single runner
+    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
+    name: pi-canary (typecheck vs Pi @latest)
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [linux, [self-hosted, Windows, X64]]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install Pi @latest types
+        run: npm install --no-save --no-package-lock typescript@5 @types/node@24 @earendil-works/pi-coding-agent@latest
+      - name: Show resolved Pi version
+        run: node -p "'pi-coding-agent ' + require('./node_modules/@earendil-works/pi-coding-agent/package.json').version"
+      - name: Typecheck harness against Pi @latest types
+        run: npx tsc -p packages/subq-harness/tsconfig.json
+      - name: Typecheck extensions against Pi @latest types
+        if: ${{ !cancelled() }}
+        run: npx tsc -p tsconfig.extensions.json
+
+  # oxc-project/oxc: fast JS/TS lint, with the binary sha256-pinned like the
+  # other tools (scripts/ci/tools.json). `.oxlintrc.json` curates the rules.
+  # Linux only: linting is platform-independent and the Windows runner is shared.
+  # --max-warnings 0 is a ratchet at today's count (0 warnings, 0 errors on
+  # 2026-12-12), so any new warning shows red.
+  oxlint:
+    # BLOCKING: the tree has been oxlint-clean since the curated config landed, so a
+    # new warning is a real regression. Main and PRs only, so box-branch pushes
+    # don't queue it on the single runner.
+    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
+    runs-on: linux
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Fetch oxlint (sha256-pinned)
+        run: node scripts/ci/fetch-tool.mjs oxlint
+      - name: oxlint
+        run: oxlint --max-warnings 0 packages bin evals scripts install
+
+  # NVIDIA/SkillSpector + NVIDIA/SkillEvaluator over packages/subq-harness/skills.
+  # Both are static and local: SkillSpector with --no-llm, SkillEvaluator tier 1
+  # only (tiers 2-3 send skill text to a model provider). Python tools are
+  # installed with a checksum-pinned uv (scripts/ci/tools.json) into
+  # RUNNER_TEMP, so nothing lands in the runner's user profile.
+  # Known findings (2026-12-13): two skills still scan "partial" only
+  # because SkillSpector's bounded static parser runs out of budget on big
+  # files - systematic-debugging's condition-based-waiting-example.ts and six
+  # security-audit .cjs/doc files. It is a cumulative budget on legitimate
+  # code, proven by bisection (even the first 40 lines of the first file do
+  # it). security-audit also names upstream files it does not vendor. Every
+  # other skill now scans complete, and skillevaluator passes 19 of 21.
+  # Blocking when: SkillSpector's parser can finish those files, or they are
+  # rewritten shorter.
+  skills-scan:
+    # advisory: main and PRs only, so box-branch pushes don't queue it on the single runner
+    # The scan fingerprints findings against scripts/ci/skills-scan-baseline.json
+    # (reviewed), so the vendored skills' known findings do not fail it while a
+    # NEW class of finding does. Regenerate the baseline deliberately only.
+    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [linux, [self-hosted, Windows, X64]]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Fetch uv (sha256-pinned)
+        run: node scripts/ci/fetch-tool.mjs uv
+      - name: Install SkillSpector and SkillEvaluator (pins in scripts/ci/skills-scan.mjs)
+        env:
+          UV_TOOL_DIR: ${{ runner.temp }}/uv-tools
+          UV_TOOL_BIN_DIR: ${{ runner.temp }}/uv-bin
+          UV_PYTHON_INSTALL_DIR: ${{ runner.temp }}/uv-python
+          UV_CACHE_DIR: ${{ runner.temp }}/uv-cache
+        run: node scripts/ci/skills-scan.mjs install
+      - name: SkillSpector scan (--no-llm, SARIF)
+        run: node scripts/ci/skills-scan.mjs skillspector ${{ runner.temp }}/skills-scan
+      - name: SkillEvaluator tier 1 on every skill
+        if: ${{ !cancelled() }}
+        run: node scripts/ci/skills-scan.mjs skillevaluator ${{ runner.temp }}/skills-scan
+      - name: Upload SARIF and reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: skills-scan-${{ runner.os }}
+          path: ${{ runner.temp }}/skills-scan
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Automattic/harper: prose lint of tracked markdown. Report-only: the script
+  # always exits 0 and writes a per-rule count to the job summary. Spell-check
+  # and capitalization rules are off (they fire on code identifiers).
+  # Blocking when: the remaining ~330 style lints are fixed or their rules
+  # ignored; then make scripts/ci/docs-lint.mjs exit 1 on any lint.
+  docs-lint:
+    # advisory: main and PRs only, so box-branch pushes don't queue it on the single runner
+    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [linux, [self-hosted, Windows, X64]]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Fetch harper-cli (sha256-pinned)
+        run: node scripts/ci/fetch-tool.mjs harper-cli
+      - name: Harper docs lint (report-only)
+        run: node scripts/ci/docs-lint.mjs
