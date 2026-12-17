@@ -13,6 +13,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { classifyFailure } from "../router/failover.ts";
+import { textTokens } from "../router/messages.ts";
 
 export const DELEGATE_TOOL = "delegate_distilled_brief";
 
@@ -30,12 +31,11 @@ export interface DelegateDeps {
 
 /**
  * Prompt tokens for the brief: the goal, the context and the system prompt.
- * The estimate is chars/3.6 (the router's own), rounded UP, plus the system
- * text - an undercount would rank a model that cannot hold the brief.
+ * The estimate is the router's own (textTokens, rounded UP per part) plus the
+ * system text - an undercount would rank a model that cannot hold the brief.
  */
 export function briefContextTokens(goal: string, context: string, system = SYSTEM): number {
-  const chars = goal.length + context.length + system.length;
-  return Math.ceil(chars / 3.6) + 64;
+  return textTokens(goal) + textTokens(context) + textTokens(system) + 64;
 }
 
 export function registerDelegateBrief(pi: ExtensionAPI, deps: DelegateDeps): void {

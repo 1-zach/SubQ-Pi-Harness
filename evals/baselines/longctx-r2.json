@@ -1,13 +1,13 @@
 {
   "suite": "longctx-r2",
-  "runId": "r3-oracle-5",
-  "gitSha": "9b17bc2",
-  "createdAt": "2026-12-15T23:16:40.273Z",
+  "runId": "r3-oracle-6",
+  "gitSha": "5bd3566",
+  "createdAt": "2026-12-16T07:10:40.286Z",
   "models": {
     "oracle/oracle": {
       "passRate": 1,
-      "scored": 21,
-      "passed": 21,
+      "scored": 22,
+      "passed": 22,
       "costUsd": 0,
       "costPerPass": 0,
       "cases": {
@@ -84,6 +84,10 @@
           "passRate": 1
         },
         "r2-stale-128K-d50-repo-s20261215r0": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-bugsmith-128K-d50-repo-s20261215r0": {
           "n": 1,
           "passRate": 1
         },

@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
 
 export const MAX_HOOKS = 10;
 export const HOOK_TIMEOUT_MS = 10_000;
-const OUTPUT_LIMIT = 8_000;
+export const OUTPUT_LIMIT = 8_000;
 
 export interface HookConfig {
   preToolUse: string[];

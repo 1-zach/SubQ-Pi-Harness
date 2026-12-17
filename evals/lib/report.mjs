@@ -4,11 +4,14 @@
 // commits evals/baselines/<suite>.json -> change the harness -> run again ->
 // `compare --gate` fails the change if it made things measurably worse.
 
-import { aggregate, contextCurve, formatTokens, signTest } from "./stats.mjs";
+import { aggregate, contextCurve, formatTokens, pairedBootstrap, signTest } from "./stats.mjs";
 
 export function summarize(results, meta = {}, { k = [1, 3], threshold = 0.8 } = {}) {
   return {
     suite: meta.suite ?? null,
+    // Judge-graded suites are reported apart; the flag keeps that visible in
+    // the saved summary and the markdown report.
+    judgeOnly: meta.judgeOnly ?? false,
     runId: meta.runId ?? null,
     stoppedEarly: meta.stoppedEarly ?? false,
     maxCostUsd: meta.maxCostUsd ?? null,
@@ -142,27 +145,36 @@ export function compare(baseline, candidate, { tolerance = 0.05, alpha = 0.05, c
     const b = bm[model];
     if (!b) { if (c.scored) warnings.push(`${model}: no baseline yet`); continue; }
     let worse = 0, better = 0;
+    const diffs = [];
+    const costDiffs = [];
     const flips = [];
     for (const [id, bc] of Object.entries(b.cases ?? {})) {
       const cc = c.cases?.[id];
       if (!cc && bc.mustPass) { failures.push(`${model}: must-pass case ${id} missing from the candidate`); continue; }
       if (!cc || !cc.n || bc.passRate == null || cc.passRate == null) continue;
+      diffs.push(cc.passRate - bc.passRate);
+      if (Number.isFinite(bc.costUsd) && Number.isFinite(cc.costUsd)) costDiffs.push(cc.costUsd - bc.costUsd);
       if (cc.passRate < bc.passRate) { worse++; flips.push(`-${id}`); }
       else if (cc.passRate > bc.passRate) { better++; flips.push(`+${id}`); }
       if ((bc.mustPass || cc.mustPass) && bc.passRate === 1 && cc.passRate < 1) failures.push(`${model}: must-pass case ${id} regressed (${bc.passRate} -> ${cc.passRate})`);
     }
     const p = signTest(worse, better);
+    // The sign test only counts directions; the paired bootstrap keeps the size
+    // of each per-case difference and puts an interval on it (Miller 2024).
+    const paired = pairedBootstrap(diffs);
+    const pairedCost = pairedBootstrap(costDiffs);
     const delta = (c.passRate ?? 0) - (b.passRate ?? 0);
+    const pairedNote = paired ? `, paired Δ ${pts(paired.meanDelta)} pts [${pts(paired.ci95.low)}, ${pts(paired.ci95.high)}] bootstrap p=${paired.p.toFixed(3)} over ${paired.n} cases` : "";
     if (delta < -tolerance && worse > better) {
-      if (p < alpha) failures.push(`${model}: pass rate ${pct(b.passRate)} -> ${pct(c.passRate)} (${worse} worse / ${better} better, sign test p=${p.toFixed(3)})`);
-      else warnings.push(`${model}: pass rate ${pct(b.passRate)} -> ${pct(c.passRate)}, not significant (p=${p.toFixed(3)}); add trials or cases`);
+      if (p < alpha) failures.push(`${model}: pass rate ${pct(b.passRate)} -> ${pct(c.passRate)} (${worse} worse / ${better} better, sign test p=${p.toFixed(3)}${pairedNote})`);
+      else warnings.push(`${model}: pass rate ${pct(b.passRate)} -> ${pct(c.passRate)}, not significant (sign test p=${p.toFixed(3)}${pairedNote}); add trials or cases`);
     }
     const bEff = b.effectiveContextTokens ?? baseline.contextCurves?.[model]?.effectiveContextTokens;
     const cEff = c.effectiveContextTokens ?? candidate.contextCurves?.[model]?.effectiveContextTokens;
     if (bEff && cEff != null && cEff < bEff) failures.push(`${model}: effective context fell ${formatTokens(bEff)} -> ${formatTokens(cEff)}`);
     if (b.costPerPass && c.costPerPass && c.costPerPass > b.costPerPass * (1 + costTolerance)) warnings.push(`${model}: cost per pass $${b.costPerPass.toFixed(4)} -> $${c.costPerPass.toFixed(4)}`);
     if ((c.flaky ?? 0) > (b.flaky ?? 0)) warnings.push(`${model}: flaky trials ${b.flaky ?? 0} -> ${c.flaky} - a retry is masking a failure`);
-    rows.push({ model, base: b.passRate, cand: c.passRate, delta, worse, better, p, flips, baseEff: bEff ?? null, candEff: cEff ?? null });
+    rows.push({ model, base: b.passRate, cand: c.passRate, delta, worse, better, p, paired, pairedCost, flips, baseEff: bEff ?? null, candEff: cEff ?? null });
   }
   return { ok: failures.length === 0, failures, warnings, rows };
 }
@@ -209,11 +221,17 @@ export function abLines(cmp) {
     const side = (s) => `${s.model}: ${pct(s.passRate)} of ${s.scored ?? 0} scored, ${usd(s.costUsd)}${s.costPerPass != null ? ` (${usd(s.costPerPass)}/pass)` : ""}`;
     lines.push(`A ${side(cmp.ab.a)}`, `B ${side(cmp.ab.b)}`);
   }
-  for (const r of cmp.rows) lines.push(`${r.model}: ${pct(r.base)} -> ${pct(r.cand)} (${(r.delta * 100).toFixed(1)} pts, ${r.worse} worse / ${r.better} better, sign test p=${r.p.toFixed(3)})${r.flips.length ? ` flips: ${r.flips.slice(0, 12).join(" ")}` : ""}`);
+  for (const r of cmp.rows) {
+    const paired = r.paired ? `, paired Δ ${pts(r.paired.meanDelta)} pts [${pts(r.paired.ci95.low)}, ${pts(r.paired.ci95.high)}] bootstrap p=${r.paired.p.toFixed(3)}` : "";
+    const cost = r.pairedCost ? `, paired cost Δ ${signedUsd(r.pairedCost.meanDelta)} [${signedUsd(r.pairedCost.ci95.low)}, ${signedUsd(r.pairedCost.ci95.high)}] bootstrap p=${r.pairedCost.p.toFixed(3)}` : "";
+    lines.push(`${r.model}: ${pct(r.base)} -> ${pct(r.cand)} (${(r.delta * 100).toFixed(1)} pts, ${r.worse} worse / ${r.better} better, sign test p=${r.p.toFixed(3)}${paired}${cost})${r.flips.length ? ` flips: ${r.flips.slice(0, 12).join(" ")}` : ""}`);
+  }
   return lines;
 }
 
 const pct = (x) => (x == null ? "-" : `${(x * 100).toFixed(1)}%`);
+const pts = (x) => `${x >= 0 ? "+" : ""}${(x * 100).toFixed(1)}`;
+const signedUsd = (x) => `${x >= 0 ? "+" : "-"}$${Math.abs(x).toFixed(4)}`;
 const usd = (x) => (x ? `$${x.toFixed(x < 1 ? 4 : 2)}` : "$0");
 
 export function markdownReport(summary, comparison, variants = []) {
@@ -221,6 +239,7 @@ export function markdownReport(summary, comparison, variants = []) {
   out.push(`# Eval report: ${summary.suite ?? "?"}`, "");
   const when = summary.createdAt ? `, ${summary.createdAt}` : "";
   out.push(`Run \`${summary.runId ?? "?"}\`${summary.gitSha ? ` at \`${summary.gitSha}\`` : ""}${when}.`, "");
+  if (summary.judgeOnly) out.push("**Judge-graded suite**: the scores come from a model grader and are reported apart from the deterministic pass/fail suites - CI and the main score never read them.", "");
   // A capped or fail-fast run is not a full run: say so above the numbers.
   if (summary.stoppedEarly) {
     out.push(`**Stopped early**${summary.maxCostUsd != null ? ` at the $${summary.maxCostUsd} cost cap` : " (fail-fast)"} - the numbers below cover only the trials that ran.`, "");
@@ -283,7 +302,7 @@ export function markdownReport(summary, comparison, variants = []) {
       const r = v.rows[0];
       if (!r) continue;
       const cpp = (s) => (s.costPerPass != null ? usd(s.costPerPass) : "-");
-      out.push(`| ${v.ab.b.model} | ${pct(r.base)} | ${pct(r.cand)} | ${(r.delta * 100).toFixed(1)} pts | ${r.worse} | ${r.better} | ${r.p.toFixed(3)} | ${cpp(v.ab.a)} → ${cpp(v.ab.b)} | ${v.ok ? "no regression" : `REGRESSION: ${v.failures.join("; ")}`} |`);
+      out.push(`| ${v.ab.b.model} | ${pct(r.base)} | ${pct(r.cand)} | ${(r.delta * 100).toFixed(1)} pts${r.paired ? ` [${pts(r.paired.ci95.low)}, ${pts(r.paired.ci95.high)}]` : ""} | ${r.worse} | ${r.better} | ${r.p.toFixed(3)} | ${cpp(v.ab.a)} → ${cpp(v.ab.b)} | ${v.ok ? "no regression" : `REGRESSION: ${v.failures.join("; ")}`} |`);
     }
   }
   if (comparison) {

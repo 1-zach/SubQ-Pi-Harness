@@ -32,6 +32,7 @@ Every command also takes these:
 --judge-model <provider/model>   model for judge graders
 --sandbox <kind>             OS sandbox for a worker (bwrap when installed)
 --env KEY=VALUE              set one environment variable for a worker (repeatable) - A/B a setting
+--variants-only              run only the --variant arms (e.g. two arms that both load one checkout with -ne,-e,<path>)
 --two-try                    retry a failed worker case once
 --fail-fast                  stop after a must-pass failure
 --gate                       exit 1 on a regression against the baseline
@@ -98,7 +99,11 @@ joins, every call site), `horizon` and `horizon10` (dependent chains),
 - Generators accept `label`, appended to case ids so two A/B variants can share
   one seed.
 - Opt-in harness knobs (A/B with `--env`): `PI_SUBQ_TAIL_ANCHOR=1`,
-  `PI_SUBQ_RECITE=1`, `PI_SUBQ_STUCK_GUARD=1`.
+  `PI_SUBQ_RECITE=1`, `PI_SUBQ_STUCK_GUARD=1`, `PI_SUBQ_CONTEXT_MASK=v2`
+  (batched clearing of old tool results), `PI_SUBQ_COMPACTION=recall` (read it on
+  the `compact` family), `PI_SUBQ_TOOL_DIET=mcp_computer_*;SubagentWorkflow`
+  (unused tools left out of every request; both arms must load those tools);
+  see `docs/harness-modes.md`.
 
 ## Writing a case
 
@@ -134,7 +139,17 @@ one reported value (`reducedPassRate`).
 - The sign test is exact and two-sided, so a small suite cannot reach significance: with five
   discordant cases the smallest possible p is 0.0625. A drop in a suite that small is reported
   as a warning, not a gate failure - use more cases or trials when the gate must decide.
+- Each comparison also prints a paired bootstrap over cases: the mean per-case pass-rate
+  difference with a percentile 95% interval and a two-sided bootstrap p-value (2000 resamples,
+  seeded so a result is replayable, `+1` correction so p is never 0). It keeps the size of each
+  case's change, which the sign test discards, and puts an interval on the delta. It is there
+  for reading, not for gating: the exact sign test stays the conservative gate.
 - Smaller drops only produce warnings. So do cost-per-pass increases.
+- **Judge-graded suites** (`"judgeOnly": true`, e.g. `evals/suites/judge-smoke.json`) are
+  reported apart from the deterministic ones: their scores come from a model grader
+  (`--judge-model`), so CI and the main score never read them and they cannot gate or have a
+  baseline. A suite test fails if a non-judge suite ever contains a judge grader.
+
 - **Effective context length** is the largest context size at which every bucket up to and
   including it scores at least 80%.
 - **SubQ pacing:** by default, one trial in flight, 60 seconds between starts, and 2.5M
@@ -221,13 +236,19 @@ Cases (and suites, for `parameters`) accept goose recipe fields, so a suite doub
 recipes (`pi-eval recipe <suite> <caseId>` prints one as goose recipe JSON):
 
 - `parameters`: `[{ "key", "input_type", "requirement", "default", "description", "options" }]`;
-  `{{ key }}` in the prompt, instructions, grader and solution is filled from `--param key=value`.
-`--seed <n>` re-generates the long-context cases with a different seed (a private holdout,
-so a public dev seed can be checked for overfitting). A generator may set `canary: <GUID>` to
-stamp every question as evaluation data a training-corpus filter can drop (off by default: it
-changes the prompts, so it needs fresh baselines).
+  `{{ key }}` in the prompt, instructions, grader and solution is filled from `--param key=value`
   or the default. A required parameter with neither is an error.
 - `instructions`: prepended to the prompt (a case needs a prompt, instructions or both).
 - `response.json_schema`: the answer must be JSON valid against the schema, checked by the
   `jsonschema` grader (a dependency-free subset: type, required, properties, items, enum). With a
   `grader` too, both must pass. Give such a case `solution.answer` so `selftest` has a valid answer.
+
+`--seed <n>` re-generates the long-context cases with a different seed (a private holdout,
+so a public dev seed can be checked for overfitting). A generator may set `canary: <GUID>` to
+stamp every question as evaluation data a training-corpus filter can drop (off by default: it
+changes the prompts, so it needs fresh baselines). A long-context generator may set
+`filler: "mixed"` to fill the haystack with mixed material (logs, source, JSON, SQL, markdown,
+diffs, mail, shell) instead of logs, config lines and notes only: with the narrow default a
+model can spot a fact by its style alone, without reading the haystack. Off by default for
+the same reason as the canary - it changes the material - and the mode is part of the case
+id (`...-mixed`), so a baseline recorded on one corpus never silently scores the other.

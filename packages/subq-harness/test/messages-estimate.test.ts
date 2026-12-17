@@ -14,7 +14,9 @@ test("a tool call's input counts like its arguments", () => {
 });
 
 test("text is measured in code points, not UTF-16 units", () => {
-  assert.equal(estimateTokens([{ role: "user", content: "😀".repeat(36) }]), Math.ceil(36 / 3.6));
+  // A code point is a code point (an emoji is one, not two UTF-16 units) but
+  // it is not a fraction of a token: measured, an emoji is 2 tokens.
+  assert.equal(estimateTokens([{ role: "user", content: "😀".repeat(36) }]), 72);
 });
 
 test("the overhead estimate learns from the last billed prompt", () => {
@@ -30,4 +32,15 @@ test("a fully cached prompt is still counted (input 0, cacheRead large)", () => 
     { role: "user", content: "abcd" },
   ];
   assert.equal(promptTokens(messages, 100), 500_010 + estimateTokens([{ role: "user", content: "abcd" }]));
+});
+
+test("a non-ASCII code point is never estimated as a fraction of a token", () => {
+  // Measured with cl100k_base: Chinese is ~1 token per character, an emoji 2.
+  // Under-counting here makes the router think a request fits a smaller window
+  // than it does, so the estimate may be high, never low.
+  const chinese = "路由器会选择最便宜且很可能完成任务的模型";
+  assert.ok(estimateTokens([{ role: "user", content: chinese }]) >= [...chinese].length, "at least one token per CJK character");
+  assert.equal(estimateTokens([{ role: "user", content: "中" }]), 2);
+  assert.equal(estimateTokens([{ role: "user", content: "abc 中" }]), Math.ceil(4 / 3.6) + 2, "ASCII keeps its 3.6 ratio");
+  assert.equal(estimateTokens([{ role: "user", content: "abcd" }]), 2, "pure ASCII is unchanged");
 });

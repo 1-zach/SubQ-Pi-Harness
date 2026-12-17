@@ -70,11 +70,11 @@ export function findPreset(name: string | undefined): Preset | undefined {
   return PRESETS.find((p) => p.name === n);
 }
 
-/** Frontier escalation targets selectable with /tier3 (roster keys). */
-export const TIER3_CHOICES: ReadonlyArray<{ key: string; label: string }> = [
+/** Frontier escalation targets the /tier3 command knows about (roster keys). */
+export const TIER3_CHOICES: ReadonlyArray<{ key: string; label: string; unavailable?: boolean }> = [
   { key: "kimi", label: "Kimi K3.1 Pro (DeepInfra)" },
   { key: "glm", label: "GLM-5.3 (DeepInfra)" },
   { key: "opus55", label: "Claude Opus 5.5 (Anthropic)" },
   { key: "fable52", label: "Claude Fable 5.2 (Anthropic)" },
-  { key: "ergo", label: "Amazon Ergo 1.0 (Bedrock; not configured)" },
+  { key: "ergo", label: "Amazon Ergo 1.0 (Bedrock)", unavailable: true },
 ];

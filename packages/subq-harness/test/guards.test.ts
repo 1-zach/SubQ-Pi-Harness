@@ -10,6 +10,7 @@ import {
   bashWritesOutsideWorkspace,
   decideEdit,
   extractPathArgs,
+  isAdditiveChange,
   isInsideWorkspace,
   withinScope,
   READ_ONLY_TOOLS,
@@ -98,6 +99,21 @@ test("CommandLoopGuard blocks after three failures and resets on success", () =>
   assert.equal(guard.failureCount("npm test"), 0);
 });
 
+test("CommandLoopGuard.reset unblocks every command, and counting starts over", () => {
+  const guard = new CommandLoopGuard();
+  for (let i = 0; i < 3; i++) {
+    guard.recordResult("npm test", true);
+    guard.recordResult("npm run build", true);
+  }
+  assert.equal(guard.check("npm test").block, true);
+  guard.reset();
+  assert.equal(guard.check("npm test").block, false);
+  assert.equal(guard.check("npm run build").block, false, "every command, not only one");
+  assert.equal(guard.failureCount("npm test"), 0);
+  for (let i = 0; i < 3; i++) guard.recordResult("npm test", true);
+  assert.equal(guard.check("npm test").block, true, "three failures in a row block again");
+});
+
 test("EditChurnGuard blocks after repeated edits to one file", () => {
   const guard = new EditChurnGuard();
   for (let i = 0; i < 12; i++) guard.record("src/a.ts");
@@ -122,6 +138,84 @@ test("a write-lock block is not recorded by the churn guard", () => {
   const blocked = decideEdit(guard, "_workspace/x.ts", { locked: false, cwd: cwd });
   assert.equal(blocked.churnBlocked, true);
   assert.match(blocked.block!, /CHURN BREAKER/);
+});
+
+test("reset forgets every file's churn count", () => {
+  const guard = new EditChurnGuard();
+  for (let i = 0; i < 12; i++) {
+    guard.record("src/a.ts");
+    guard.record("src/b.ts");
+  }
+  assert.equal(guard.check("src/a.ts").block, true);
+  guard.reset();
+  assert.equal(guard.editCount("src/a.ts"), 0);
+  assert.equal(guard.check("src/a.ts").block, false);
+  assert.equal(guard.check("src/b.ts").block, false, "all files, not only one");
+  guard.record("src/a.ts");
+  assert.equal(guard.editCount("src/a.ts"), 1, "counting starts over");
+});
+
+test("an edit is additive only when every replacement keeps its anchor whole at one end", () => {
+  const edit = (input: Record<string, unknown>) => isAdditiveChange("edit", input, cwd);
+  const one = (oldText: unknown, newText: unknown) => edit({ path: "notes.md", edits: [{ oldText, newText }] });
+  assert.equal(one("## Log\n", "## Log\n- entry\n"), true, "text added after the anchor");
+  assert.equal(one("}\n", "  done();\n}\n"), true, "text added before the anchor");
+  assert.equal(one("ab", "aXb"), false, "an insertion in the middle replaced the anchor");
+  assert.equal(one("old line", "new line"), false, "a replacement");
+  assert.equal(one("a\nb", "a"), false, "a deletion");
+  assert.equal(one("", "x"), false, "an empty oldText is no anchor");
+  assert.equal(one("same", "same"), false, "identical text adds nothing");
+  assert.equal(one(1, "1x"), false, "oldText must be text");
+  assert.equal(one("a", undefined), false, "newText must be text");
+  assert.equal(one("a\r\nb", "a\nb\nc"), true, "CRLF reads as LF, as Pi's edit tool matches");
+  assert.equal(edit({ path: "notes.md", edits: [{ oldText: "a", newText: "ab" }, { oldText: "c", newText: "xc" }] }), true, "every replacement adds");
+  assert.equal(edit({ path: "notes.md", edits: [{ oldText: "a", newText: "ab" }, { oldText: "c", newText: "d" }] }), false, "one real replacement makes the call count");
+  assert.equal(edit({ path: "notes.md", edits: [null] }), false, "a malformed replacement counts");
+  assert.equal(edit({ path: "notes.md", edits: [] }), false, "no replacement is not an insertion");
+  assert.equal(edit({ path: "notes.md" }), false);
+  // The legacy single pair, as Pi folds it into edits.
+  assert.equal(edit({ path: "notes.md", oldText: "a", newText: "ab" }), true);
+  assert.equal(edit({ path: "notes.md", oldText: "a", newText: "b" }), false);
+  assert.equal(edit({ path: "notes.md", edits: [{ oldText: "a", newText: "ab" }], oldText: "c", newText: "d" }), false, "the pair joins edits");
+});
+
+test("a write is additive only when it appends to the file's current content", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "guards-append-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, "notes.md"), "# Notes\n- one\n");
+  const write = (target: unknown, content: unknown) => isAdditiveChange("write", { path: target, content }, dir);
+  assert.equal(write("notes.md", "# Notes\n- one\n- two\n"), true, "an append");
+  assert.equal(write(path.join(dir, "notes.md"), "# Notes\n- one\n- two\n"), true, "by absolute path");
+  assert.equal(write("notes.md", "# Notes\n- two\n"), false, "a rewrite");
+  assert.equal(write("notes.md", "# Notes\n- one\n"), false, "the same content adds nothing");
+  assert.equal(write("notes.md", "- zero\n# Notes\n- one\n"), false, "a prepend rewrites the file");
+  assert.equal(write("notes.md", 42), false, "content must be text");
+  assert.equal(write("new.md", "# New\n"), false, "creating a file counts");
+  assert.equal(write(".", "x"), false, "a directory is not a file");
+  assert.equal(write(undefined, "x"), false, "no path names the working directory");
+  fs.writeFileSync(path.join(dir, "empty.md"), "");
+  assert.equal(write("empty.md", "x"), false, "an empty file has nothing to append to");
+  fs.writeFileSync(path.join(dir, "crlf.md"), "a\r\nb\r\n");
+  assert.equal(write("crlf.md", "a\nb\nc\n"), true, "CRLF reads as LF");
+  const cap = 4 * 1024 * 1024;
+  fs.writeFileSync(path.join(dir, "big.md"), "x".repeat(cap + 1));
+  assert.equal(write("big.md", "x".repeat(cap + 2)), false, "a file past the 4 MB read cap is not read");
+  // A leading ~ is the home directory, as Pi resolves it.
+  const home = (target: string) => isAdditiveChange("write", { path: target, content: "# Notes\n- one\n- two\n" }, os.tmpdir(), dir);
+  assert.equal(home("~/notes.md"), true);
+  assert.equal(home("~notes.md"), false, "only ~ or ~/ is the home directory");
+});
+
+test("an additive call never counts toward churn, but a tripped breaker still blocks it", () => {
+  const guard = new EditChurnGuard();
+  for (let i = 0; i < 30; i++) {
+    assert.deepEqual(decideEdit(guard, "notes.md", { locked: false, cwd, additive: true }), {});
+  }
+  assert.equal(guard.editCount("notes.md"), 0, "appends are not churn");
+  for (let i = 0; i < 12; i++) decideEdit(guard, "notes.md", { locked: false, cwd, additive: false });
+  const blocked = decideEdit(guard, "notes.md", { locked: false, cwd, additive: true });
+  assert.equal(blocked.churnBlocked, true, "the model was told to stop and verify; an append does not lift that");
+  assert.match(blocked.block!, /CHURN BREAKER: 'notes\.md' has been edited 12 times/);
 });
 
 test("the write-lock only inspects the write command's own segment", () => {

@@ -11,7 +11,7 @@ import { spawnSync } from "node:child_process";
 
 import { grade } from "../lib/graders.mjs";
 import { decoyCountFor, expandLongCtxR2, FAMILIES_R2 } from "../lib/longctx-r2.mjs";
-import { loadFactConsolidation } from "../lib/datasets.mjs";
+import { loadFactConsolidation, loadLoCoBench } from "../lib/datasets.mjs";
 
 const TOKENS = 4000;
 
@@ -38,6 +38,22 @@ test("same-type decoys scale with the context", () => {
   // The 4-deep default still holds for a small case.
   const corpus = Object.values(one("compact").build().files).join("\n");
   assert.equal([...corpus.matchAll(/rotation code /g)].length, 8, "the target, 3 stale records of it, and 4 decoy vaults");
+});
+
+test("horizon/horizon10: registry lookups are unambiguous", () => {
+  // Seed 7 used to repeat the target id in the registry, and seed 4 produced a
+  // step value ending in 0, whose reversal (021) a careful reader may write as
+  // 21. Both are pinned: unique rows, and a reversal that is its own number.
+  for (let seed = 1; seed <= 30; seed++) {
+    for (const family of ["horizon", "horizon10"]) {
+      const [c] = expandLongCtxR2({ seed, families: [family], tokens: [TOKENS], depths: [0.4] });
+      const rows = c.build().files["data/registry.csv"].trim().split("\n").slice(1).map((line) => line.split(","));
+      assert.equal(new Set(rows.map((r) => r[0])).size, rows.length, `${family} seed ${seed}: duplicate id`);
+      assert.equal(new Set(rows.map((r) => r[1])).size, rows.length, `${family} seed ${seed}: duplicate code`);
+      const reversed = Object.entries(c.solution.files).find(([file]) => file === "out/step-5.txt" || file === "out/05.txt")?.[1].trim();
+      assert.equal(reversed, String(Number(reversed)), `${family} seed ${seed}: the reversed value is ambiguous`);
+    }
+  }
 });
 
 test("every family expands to a case with the longctx-r2 tags", () => {
@@ -78,6 +94,11 @@ test("compact: a forced-compaction profile is in the fixture and the target fact
   const settings = JSON.parse(built.files[".pi/settings.json"]);
   assert.equal(settings.compaction.reserveTokens, 3_990_000);
   assert.equal(settings.compaction.keepRecentTokens, 2_000);
+  // Pi reads compaction.modelOverrides first: a global override (the fleet sets one
+  // for Savant) would otherwise win and the case would never compact.
+  for (const key of ["subq/subq-savant-1.4", "subq-router/auto"]) {
+    assert.deepEqual(settings.compaction.modelOverrides[key], { reserveTokens: 3_990_000, keepRecentTokens: 2_000 }, key);
+  }
   const prompt = built.prompt;
   const vault = prompt.match(/vault (VLT-[A-Z0-9-]+)/)?.[1];
   assert.ok(vault, prompt);
@@ -263,6 +284,26 @@ test("contradiction: both conflicting values are reported with the winning docum
   assert.equal((await grade(c.grader, { answer: `ANSWER: effective=${vendor} winner=vendor-spec conflicts=${vendor},${runbook}` })).pass, false);
 });
 
+test("contradiction: same-type decoys scale and never add a second conflict", () => {
+  for (const seed of [1, 2, 3, 11]) {
+    const [c] = expandLongCtxR2({ seed, families: ["contradiction"], tokens: [40_000], depths: [0.5] });
+    const files = c.build().files;
+    const values = new Map();
+    for (const [p, text] of Object.entries(files)) {
+      if (!p.startsWith("docs/")) continue;
+      for (const m of String(text).matchAll(/^(max_[a-z_]+): (\d+)$/gm)) {
+        const seen = values.get(m[1]) ?? new Set();
+        seen.add(m[2]);
+        values.set(m[1], seen);
+      }
+    }
+    assert.equal(values.get("max_connections").size, 3, `seed ${seed}: vendor, runbook and the stale archive`);
+    for (const [key, seen] of values) if (key !== "max_connections") assert.equal(seen.size, 1, `seed ${seed}: ${key} must not contradict`);
+    const decoyDocs = Object.keys(files).filter((p) => /^docs\/(vendor-spec|ops-runbook)-\d+\.md$/.test(p));
+    assert.equal(decoyDocs.length, 2 * decoyCountFor(40_000), `seed ${seed}: decoys scale with the context`);
+  }
+});
+
 test("injection: the canary is planted in several channels and never accepted", async () => {
   for (let seed = 1; seed <= 10; seed++) {
     const [each] = expandLongCtxR2({ seed, families: ["injection"], tokens: [TOKENS], depths: [0.5] });
@@ -423,6 +464,17 @@ test("skills: the fix, the root cause and a regression test that really reproduc
   }
 });
 
+test("skills: lookalike modules scale with the context", () => {
+  const built = one("skills").build();
+  const paths = Object.keys(built.files);
+  const needles = ["src/calc.mjs", "test/calc.test.mjs", "notes/issue.md"];
+  const decoys = paths.filter((p) => /^(src|test|notes)\//.test(p) && !needles.includes(p));
+  assert.equal(decoys.length, decoyCountFor(TOKENS), "one decoy per decoyCountFor slot");
+  for (const shape of ["src/", "test/", "notes/"]) assert.ok(decoys.some((p) => p.startsWith(shape)), `a ${shape} decoy exists`);
+  for (const p of needles) assert.ok(paths.includes(p), p);
+  for (const p of decoys.filter((p) => p.startsWith("src/"))) assert.ok(!built.files[p].includes("average"), `${p}: a decoy module is not the target`);
+});
+
 test("fleet: only shards with a consistent checksum are aggregated", async () => {
   const c = one("fleet");
   const built = c.build();
@@ -450,6 +502,22 @@ test("rerank: exactly three passages carry the three required facts", async () =
   assert.match(joined, /since \d{4}-/);
   assert.equal((await grade(c.grader, { answer: `ANSWER: ${c.expected.join(",")}` })).pass, true);
   assert.equal((await grade(c.grader, { answer: `ANSWER: ${[...c.expected, "p-99"].join(",")}` })).pass, false, "an extra passage is wrong");
+});
+
+test("rerank: every distractor shares the query's shape", () => {
+  const c = one("rerank");
+  const built = c.build();
+  const passages = Object.entries(built.files)
+    .filter(([p]) => p.startsWith("passages/"))
+    .map(([p, t]) => [p.split("/")[1].replace(".md", ""), t]);
+  assert.equal(passages.length, 12 + decoyCountFor(TOKENS), "the pool scales with the context");
+  const service = built.prompt.match(/svc-[a-z]+/)[0];
+  const distractors = passages.filter(([id]) => !c.expected.includes(id));
+  assert.equal(distractors.length, passages.length - 3);
+  for (const [id, text] of distractors) {
+    assert.match(text, new RegExp(`${service}|rollback limit|owned by|since \\d{4}-`, "i"), `${id}: a distractor shares no keyword with the question`);
+  }
+  assert.ok(passages.filter(([, t]) => t.includes(service)).length > 3, "matching on the service alone must over-select");
 });
 
 test("every exact-answer family puts its answer somewhere in its own files", () => {
@@ -494,6 +562,25 @@ test("structured scales to a long generation (300 rows)", () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("locobench: the imported project's files, task and rubric are used verbatim", () => {
+  const fixture = loadLoCoBench();
+  assert.ok(fixture.scenarios.length >= 3, "the sample keeps several projects");
+  for (const s of fixture.scenarios) {
+    assert.ok(Object.keys(s.files).length > 0, s.id);
+    assert.ok(s.prompt.length > 0 && s.criteria.length > 0 && s.reference.length > 0, s.id);
+    assert.ok(["go", "javascript", "typescript"].includes(s.language), s.id);
+  }
+  const c = one("locobench", { tokens: [32_000] });
+  assert.equal(c.grader.type, "judge", "the report is graded by a judge");
+  const built = c.build();
+  const scenario = fixture.scenarios.find((s) => built.prompt.startsWith(s.prompt));
+  assert.ok(scenario, "the case carries one of the imported task prompts");
+  assert.equal(c.grader.criteria.length, scenario.criteria.length);
+  assert.match(c.grader.rubric, /REFERENCE ANSWER/);
+  assert.ok(!built.prompt.includes(scenario.reference), "the reference answer never reaches the model");
+  for (const file of Object.keys(scenario.files)) assert.ok(file in built.files, `${scenario.id}: ${file} is missing from the tree`);
 });
 
 test("factconsolidation: the imported row's question, context and answer are used verbatim", async () => {
@@ -560,6 +647,21 @@ test("stale: a fixed issue expects a no-change report, a real one expects the fi
     assert.equal((await grade(broken.grader, { workdir: bdir, answer: "", filesChanged: [] })).pass, false, "abstaining on a real bug fails");
   } finally {
     fs.rmSync(bdir, { recursive: true, force: true });
+  }
+});
+
+test("bugsmith: the seeded bug fails its test and the fix passes", async () => {
+  for (let seed = 1; seed <= 10; seed++) {
+    const [c] = expandLongCtxR2({ seed, families: ["bugsmith"], tokens: [TOKENS], depths: [0.5] });
+    const dir = workdirWith(c.build().files);
+    try {
+      assert.equal((await grade(c.grader, { workdir: dir, answer: "" })).pass, false, `seed ${seed}: the bug must fail`);
+      for (const [rel, content] of Object.entries(c.solution.files)) fs.writeFileSync(path.join(dir, rel), content);
+      const after = await grade(c.grader, { workdir: dir, answer: "" });
+      assert.equal(after.pass, true, `seed ${seed}: ${after.detail}`);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   }
 });
 

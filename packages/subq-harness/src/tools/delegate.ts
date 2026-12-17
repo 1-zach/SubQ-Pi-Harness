@@ -71,13 +71,27 @@ export interface WorkerReceipt {
 export function parseWorkerReceipt(stdout: string): WorkerReceipt | undefined {
   const text = String(stdout ?? "").trim();
   if (!text) return undefined;
-  const line = text.split("\n").reverse().find((l) => l.trim().startsWith("{")) ?? text;
+  const asObject = (value: unknown): WorkerReceipt | undefined =>
+    value && typeof value === "object" && !Array.isArray(value) ? (value as WorkerReceipt) : undefined;
   try {
-    const parsed = JSON.parse(line);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as WorkerReceipt) : undefined;
+    const whole = asObject(JSON.parse(text));
+    if (whole) return whole;
   } catch {
-    return undefined;
+    // log lines before the receipt
   }
+  // The worker pretty-prints its receipt, so the JSON spans lines: try every
+  // line that opens a block, from the last one backwards.
+  const lines = text.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i]!.trim().startsWith("{")) continue;
+    try {
+      const parsed = asObject(JSON.parse(lines.slice(i).join("\n")));
+      if (parsed) return parsed;
+    } catch {
+      // not the start of the receipt
+    }
+  }
+  return undefined;
 }
 
 export interface DelegateRunner {

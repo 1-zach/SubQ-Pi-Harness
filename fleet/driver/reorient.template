@@ -1,0 +1,5 @@
+Your session was restarted to keep context small (long one-call histories make every response slower and costlier). Rebuild context fast, in BATCHED calls (several independent tool calls in ONE response):
+1. One response: `git -C <each repo you work in> status --short --branch` + `git log --oneline -8`, `cat ~/.agent/plan-survey.md`, `tail -60 ~/.agent/notes.md ~/.agent/gaps.md 2>/dev/null`, `ls -t ~/.agent/receipts | head -5`.
+2. One response: your newest receipts and any uncommitted diff. Finish or commit uncommitted work first.
+3. Load the modules your next plan row needs in bulk (whole files or directories per call), then build it under OUTPUT RULES and your system prompt's output-efficiency rules.
+No receipt is needed for this task; note the rotation in ~/.agent/notes.md and continue.

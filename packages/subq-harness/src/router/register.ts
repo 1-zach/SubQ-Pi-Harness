@@ -124,7 +124,7 @@ export async function rankForTask(
     signal,
   );
   const snapUsd = (scored?.costUsd ?? 0) * priceFactor(ps.priceOverrides, "subq", ROUTER_SNAP_MODEL, t);
-  if (snapUsd > 0) ps.ledger.addSnapCost(snapUsd);
+  if (snapUsd > 0) ps.ledger.addSnapCost(snapUsd); // mutate-ignore: addSnapCost already ignores a non-positive cost
   const { chain } = rankCandidates({
     candidates,
     scores: scored?.scores ?? priorScores(entries),
@@ -213,7 +213,7 @@ export function registerRouter(pi: ExtensionAPI, opts: RouterOptions): RouterHan
       const mode = currentMode();
 
       // pin: exactly one model, no ranking and no failover.
-      if (mode.name === "pin" && mode.pin) {
+      if (mode.name === "pin" && mode.pin) { // mutate-ignore: a ModeSpec carries pin only with name pin (validateModeSpec)
         const [provider = "", ...rest] = mode.pin.split("/");
         const model = ctx.modelRegistry.find(provider, rest.join("/"));
         if (!model) throw new Error(`subq-router: pinned model ${mode.pin} is not in the catalog`);

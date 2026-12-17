@@ -94,6 +94,30 @@ test("the guards never throw on arbitrary text and keep their shapes", () => {
   }
 });
 
+test("a parsed mode round-trips through its own text form", () => {
+  // The shape fuzz above checks that a parse is honest; this checks that it is
+  // reversible: whatever spec comes out, rendering it and parsing again gives
+  // the same spec. A mode that changes meaning on re-parse is a real bug.
+  const rnd = mulberry32(99);
+  const render = (spec: any) =>
+    spec.name === "providers" ? `providers ${spec.providers.join(",")}` : spec.name === "pin" ? `pin ${spec.pin}` : spec.name;
+  // Mode-shaped tokens, not character soup: the property is about real parses,
+  // while the shape fuzz above already covers arbitrary text.
+  const WORDS = ["auto", "subq-only", "subq", "providers", "pin", "a,b", "subq/subq-savant-1.4", "x", "AUTO", "--save", "--until", "2026-12-13", "--until=2026-12-13", "plan_readonly", "junk", "--bogus"];
+  const randomModeText = () => Array.from({ length: 1 + Math.floor(rnd() * 5) }, () => WORDS[Math.floor(rnd() * WORDS.length)]).join(" ");
+  let parsedCount = 0;
+  for (let i = 0; i < 3000; i += 1) {
+    const text = randomModeText();
+    const parsed = parseModeArgs(text);
+    if (!parsed.spec) continue;
+    parsedCount += 1;
+    const text2 = render(parsed.spec) + (parsed.spec.until ? ` --until ${parsed.spec.until}` : "");
+    const again = parseModeArgs(text2);
+    assert.deepEqual(again.spec, parsed.spec, `${JSON.stringify(text)} -> ${JSON.stringify(parsed.spec)} -> ${JSON.stringify(again)}`);
+  }
+  assert.ok(parsedCount > 50, `the generator must reach real parses (got ${parsedCount})`);
+});
+
 test("pathological shapes are handled too", () => {
   const cases = [
     `rm ${"-rf ".repeat(2000)}/`,

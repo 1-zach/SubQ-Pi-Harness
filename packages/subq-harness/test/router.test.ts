@@ -71,6 +71,9 @@ test("classifyFailure maps provider errors", () => {
   assert.equal(classifyFailure("429 insufficient_quota: You exceeded your current quota"), "quota");
   assert.equal(classifyFailure("401 invalid x-api-key"), "auth");
   assert.equal(classifyFailure("400 temperature must be 1"), "bad_request");
+  // The stall watchdog's wording wins over the "timed out" (network) and any seconds that look like a status.
+  assert.equal(classifyFailure("Stream stalled on api.subq.ai: no data in 503 s (no response headers), timed out by the harness stall watchdog"), "stall");
+  assert.equal(classifyFailure("Request timed out."), "network", "a plain timeout is still a network failure");
 });
 
 test("classifyFailure keeps the most specific cause first", () => {
@@ -306,6 +309,53 @@ test("retry fails over along the stored chain and cools the failed model", async
   assert.equal(again.key, "sonnet55");
   assert.deepEqual(again.state!.tried, ["haiku55", "savant"]);
   assert.equal(d.calls, 1, "transient failover does not re-ask Snap");
+});
+
+const STALL = "Stream stalled on api.subq.ai: no data in 90 s (keepalives only), timed out by the harness stall watchdog";
+
+test("a model's first stall retries that model at once: no cooldown, not marked tried, the note kept", async () => {
+  const d = deps({ savant: 0.7, haiku55: 0.99, sonnet55: 0.99, opus55: 0.99 });
+  const first = await decide(req({}), d);
+  assert.equal(first.key, "haiku55");
+  const retry = await decide(req({ reason: "retry", state: first.state, failed: { provider: "anthropic", modelId: "haiku55", errorMessage: STALL } }), d);
+  assert.equal(retry.key, "haiku55", "the same model");
+  assert.equal(retry.why, "retry: stall on haiku55, retrying the same model once");
+  assert.deepEqual(retry.state!.cooldowns, first.state!.cooldowns, "no cooldown");
+  assert.deepEqual(retry.state!.tried, [], "not marked tried");
+  assert.equal(retry.state!.current, "haiku55");
+  assert.equal(retry.state!.decisions, first.state!.decisions + 1);
+  assert.deepEqual(retry.state!.failures.map((f) => [f.key, f.kind]), [["haiku55", "stall"]]);
+  assert.equal(d.calls, 1, "no Snap call");
+
+  // The second stall of that model: a model-scoped cooldown (60 s base) and a failover, as for any failure.
+  const again = await decide(req({ reason: "retry", state: retry.state, failed: { provider: "anthropic", modelId: "haiku55", errorMessage: `Request timed out.: ${STALL}` } }), d);
+  assert.equal(again.key, "savant");
+  assert.equal(again.why, "retry: stall on haiku55, failing over");
+  assert.deepEqual(again.state!.cooldowns["model:anthropic/haiku55"], { until: 1_000_000 + 60_000, strikes: 1, kind: "stall" });
+  assert.equal(again.state!.cooldowns["provider:anthropic"], undefined, "only the model cools down");
+  assert.deepEqual(again.state!.tried, ["haiku55"]);
+});
+
+test("a stall counts as a repeat only for the same model within ten minutes", async () => {
+  const d = deps({ savant: 0.7, haiku55: 0.99, sonnet55: 0.99, opus55: 0.99 });
+  const first = await decide(req({}), d);
+  const savantStall = await decide(req({ reason: "retry", state: first.state, failed: { provider: "subq", modelId: "savant", errorMessage: STALL } }), d);
+  assert.equal(savantStall.key, "savant");
+  const haikuStall = await decide(req({ reason: "retry", state: savantStall.state, failed: { provider: "anthropic", modelId: "haiku55", errorMessage: STALL } }), d);
+  assert.equal(haikuStall.key, "haiku55", "another model's stall is not this model's first");
+  const later = { ...d, now: () => 1_000_000 + 10 * 60_000 };
+  const afterWindow = await decide(req({ reason: "retry", state: haikuStall.state, failed: { provider: "anthropic", modelId: "haiku55", errorMessage: STALL } }), later);
+  assert.equal(afterWindow.key, "haiku55", "ten minutes on, a stall is a first stall again");
+  assert.deepEqual(afterWindow.state!.tried, []);
+});
+
+test("a stalled model the request may no longer use fails over at once", async () => {
+  const d = deps({ savant: 0.7, haiku55: 0.99, sonnet55: 0.99, opus55: 0.99 });
+  const first = await decide(req({}), d);
+  const noHaiku = { ...d, candidates: () => d.candidates().map((c) => (c.key === "haiku55" ? { ...c, hasAuth: false } : c)) };
+  const out = await decide(req({ reason: "retry", state: first.state, failed: { provider: "anthropic", modelId: "haiku55", errorMessage: STALL } }), noHaiku);
+  assert.equal(out.key, "savant");
+  assert.equal(out.why, "retry: stall on haiku55, failing over");
 });
 
 test("overflow retry only considers larger windows", async () => {
@@ -610,6 +660,49 @@ test("the attempt estimate is non-negative and never cheaper warm", () => {
       assert.equal(pricesAt(price, tier.inputTokensAbove).input, prior?.input ?? base.input, `round ${round}: a tier applied at its threshold`);
       assert.equal(pricesAt(price, tier.inputTokensAbove + 1).input, tier.input, `round ${round}: the tier did not apply above its threshold`);
     }
+  }
+});
+
+test("a malformed catalog price is dropped, never ranked", () => {
+  // A provider-config typo (a string price, a missing field) makes the estimate
+  // NaN, infinite or negative; NaN compares false against the budget and breaks
+  // the sort, so such a candidate must be dropped, not ordered.
+  let seed = 0xbadc0de;
+  const next = (): number => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed / 0x7fffffff;
+  };
+  const weird = (good: number): number => {
+    const r = next();
+    if (r < 0.08) return Number.NaN;
+    if (r < 0.14) return Number.POSITIVE_INFINITY;
+    if (r < 0.2) return -next() * 5;
+    return good;
+  };
+  for (let round = 0; round < 100; round++) {
+    const keys = ["a", "b", "c"].slice(0, 1 + Math.floor(next() * 3));
+    const candidates = keys.map((key) =>
+      cand(key, { input: weird(next() * 5), output: weird(next() * 20), cacheRead: weird(next()), cacheWrite: weird(next()) }),
+    );
+    const scores: Record<string, number> = {};
+    for (const key of keys) scores[key] = next();
+    const { chain, dropped } = rankCandidates({
+      candidates,
+      scores,
+      turns: 1,
+      contextTokens: 10_000,
+      needsImage: false,
+      floor: 0.5,
+      budgetRemainingUsd: Infinity,
+      cooldowns: {},
+      now: 0,
+    });
+    assert.equal(chain.length + dropped.length, candidates.length, `round ${round}: a candidate vanished`);
+    for (const entry of chain) {
+      assert.ok(Number.isFinite(entry.attemptUsd) && entry.attemptUsd >= 0, `round ${round}: ranked ${entry.key} at ${entry.attemptUsd}`);
+      assert.ok(Number.isFinite(entry.usdPerSuccess) && entry.usdPerSuccess >= 0, `round ${round}: ${entry.key} costs ${entry.usdPerSuccess} per success`);
+    }
+    for (const entry of dropped) assert.equal(typeof entry.reason, "string");
   }
 });
 

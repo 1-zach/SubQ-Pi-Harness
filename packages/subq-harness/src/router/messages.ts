@@ -9,11 +9,23 @@ export function blocks(content: unknown): any[] {
   return Array.isArray(content) ? content : [];
 }
 
-/** Length in code points: an emoji is one character, not two UTF-16 units. */
-const SURROGATE = /[\uD800-\uDFFF]/;
-const codePoints = (value: unknown): number => {
+/**
+ * Code points split by width. ASCII is ~3.6 chars per token, but a non-ASCII
+ * code point is rarely a fraction of one: measured with cl100k_base, Chinese is
+ * ~1 token per character and an emoji is 2. A wide character is therefore
+ * charged 2 tokens, which is exact for emoji and conservative for CJK.
+ */
+const NON_ASCII = /[^\p{ASCII}]/u;
+const countText = (value: unknown): { ascii: number; wide: number } => {
   const text = String(value ?? "");
-  return SURROGATE.test(text) ? [...text].length : text.length;
+  if (!NON_ASCII.test(text)) return { ascii: text.length, wide: 0 };
+  let ascii = 0;
+  let wide = 0;
+  for (const ch of text) {
+    if ((ch.codePointAt(0) ?? 0) > 127) wide += 1;
+    else ascii += 1;
+  }
+  return { ascii, wide };
 };
 
 export function textOf(message: Msg | undefined): string {
@@ -23,20 +35,26 @@ export function textOf(message: Msg | undefined): string {
     .trim();
 }
 
-/** Token estimate from message text (chars / 3.6); images count ~1,500 tokens each. */
+/** Tokens in one string, rounded up: ASCII at ~3.6 chars per token, 2 per non-ASCII code point. */
+export function textTokens(value: unknown): number {
+  const { ascii, wide } = countText(value);
+  return Math.ceil(ascii / 3.6) + wide * 2;
+}
+
+/** Token estimate from message text (see textTokens); images count ~1,500 tokens each. */
 export function estimateTokens(messages: readonly Msg[]): number {
-  let chars = 0;
+  let tokens = 0;
   let images = 0;
   for (const message of messages) {
     for (const block of blocks(message.content)) {
       if (block?.type === "image") images += 1;
-      else if (block?.type === "text") chars += codePoints(block.text);
-      else if (block?.type === "thinking") chars += codePoints(block.thinking);
-      else if (block?.type === "toolCall") chars += JSON.stringify(block.arguments ?? block.input ?? block.args ?? {}).length + 40;
-      else chars += JSON.stringify(block ?? "").length;
+      else if (block?.type === "text") tokens += textTokens(block.text);
+      else if (block?.type === "thinking") tokens += textTokens(block.thinking);
+      else if (block?.type === "toolCall") tokens += Math.ceil((JSON.stringify(block.arguments ?? block.input ?? block.args ?? {}).length + 40) / 3.6);
+      else tokens += Math.ceil(JSON.stringify(block ?? "").length / 3.6);
     }
   }
-  return Math.ceil(chars / 3.6) + images * 1_500;
+  return tokens + images * 1_500;
 }
 
 /**

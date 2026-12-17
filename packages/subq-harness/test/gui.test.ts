@@ -172,6 +172,9 @@ test("the HUD shows context as a percentage of the window when the window is kno
     // The provider's billed size wins over the router estimate once known.
     processState().lastPromptTokens = 1_000_000;
     assert.match(hudLines(t, { budgetLabel: "$5", turnsLabel: "∞", contextWindow: 2_000_000 })[1]!, /context 1.00M \(50\.0%\)/);
+    // The panel reads the same number as the HUD, never the stale estimate.
+    const snap = panelSnapshot(t, { budgetLabel: "$5", turnsLabel: "∞" });
+    assert.equal((snap.router as { contextTokens: number }).contextTokens, 1_000_000);
     // Small counts keep their unit, and a value that rounds to 1000K shows as 1M.
     processState().lastPromptTokens = 400;
     assert.match(hudLines(t, { budgetLabel: "$5", turnsLabel: "∞", contextWindow: 2_000_000 })[1]!, /context 400 /);
@@ -193,6 +196,22 @@ test("the HUD counts real guard blocks, not approvals", () => {
     t.guards.push({ tool: "bash", reason: "declined", at: 1, blocked: true });
     t.guards.push({ tool: "bash", reason: "approved by user", at: 2, blocked: false });
     assert.match(hudLines(t, { budgetLabel: "$5", turnsLabel: "∞" })[2]!, /guard blocks 1/);
+  } finally {
+    t.dispose();
+    resetProcessStateForTests();
+  }
+});
+
+test("the HUD counts the streams the stall watchdog cut, and says nothing while there are none", () => {
+  resetProcessStateForTests();
+  const t = createTelemetry(() => {});
+  try {
+    assert.doesNotMatch(hudLines(t, { budgetLabel: "$5", turnsLabel: "∞" })[2]!, /stalls/);
+    emit({ type: "guard", data: { tool: "stall-escape", reason: "escaped", blocked: false } });
+    emit({ type: "guard", data: { tool: "stall-watchdog", reason: "cut", blocked: false } });
+    emit({ type: "guard", data: { tool: "stall-watchdog", reason: "cut", blocked: false } });
+    const line = hudLines(t, { budgetLabel: "$5", turnsLabel: "∞" })[2]!;
+    assert.match(line, /guard blocks 0 · stalls 2$/, "a stall is not a block, and an escape is not a stall");
   } finally {
     t.dispose();
     resetProcessStateForTests();
@@ -252,4 +271,45 @@ test("the control panel loads nothing from outside: its token is in the URL", ()
   // The page still works: one inline script, and the API is called on this origin.
   assert.match(PANEL_HTML, /<script>/i);
   assert.match(PANEL_HTML, /x-subq-token/, "the API calls carry the token in the header");
+});
+
+test("the panel keeps its controls inside their cards and its live feed newest-first", () => {
+  // A long tier3 label must not stretch the select past its card.
+  assert.match(PANEL_HTML, /select,input\{[^}]*max-width:100%/);
+  // Native widgets and scrollbars follow the color scheme, since the page has a dark theme.
+  assert.match(PANEL_HTML, /:root\{[^}]*color-scheme:light dark/);
+  // Items kept from live events are re-attached oldest-first so the newest stays on top...
+  assert.match(PANEL_HTML, /\[\.\.\.dkeep\]\.reverse\(\)/, "kept decisions are re-attached oldest-first");
+  assert.match(PANEL_HTML, /\[\.\.\.gkeep\]\.reverse\(\)/, "kept guards are re-attached oldest-first");
+  // ...and the merged lists are trimmed again, because prepending bypasses addDecision's trim.
+  assert.match(PANEL_HTML, /prepend\(el\)\}\);trim\(\$\("feed"\)\)/);
+  assert.match(PANEL_HTML, /prepend\(el\)\}\);trim\(\$\("guards"\)\)/);
+});
+
+test("the HUD fits a narrow terminal by dropping its least important segment", () => {
+  resetProcessStateForTests();
+  const t = createTelemetry(() => {});
+  try {
+    t.decisions.push({ pick: "savant", contextTokens: 16_017, source: "single", chain: [{ key: "savant", p: 0.55 }] });
+    processState().tier3 = "fable52";
+    processState().lock = true;
+    const opts = { budgetLabel: "$50.00", turnsLabel: "∞", thinking: "medium" };
+    const full = hudLines(t, opts);
+    // No width (a pipe, a test) is exactly what it always was.
+    assert.deepEqual(hudLines(t, { ...opts, width: 500 }), full);
+    for (const width of [80, 50, 30, 10]) {
+      for (const line of hudLines(t, { ...opts, width })) assert.ok(line.length <= width, `${width}: ${line}`);
+    }
+    // At 50 the spend line keeps what costs money and drops the block count.
+    assert.match(hudLines(t, { ...opts, width: 50 })[2]!, /^spend \$0\.000 of \$50\.00 · turns 0\/∞$/);
+    // At 30 the model line drops tier3, then LOCKED, but never the model.
+    assert.match(hudLines(t, { ...opts, width: 30 })[0]!, /^AUTO · model savant \(medium\)$/);
+    // Too narrow even for one segment: cut with an ellipsis, never wrap.
+    const cut = hudLines(t, { ...opts, width: 10 })[2]!;
+    assert.equal(cut.length, 10);
+    assert.match(cut, /…$/);
+  } finally {
+    t.dispose();
+    resetProcessStateForTests();
+  }
 });

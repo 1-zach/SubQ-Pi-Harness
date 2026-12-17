@@ -108,6 +108,35 @@ function fillerLine(rng, banned) {
 }
 
 /**
+ * One line of mixed-vocabulary filler: logs, source, JSON, SQL, markdown, diffs,
+ * mail, shell. A haystack drawn from one narrow vocabulary (always a log, a
+ * config line or a note) makes every fact stand out by style alone, so a model
+ * can find the needle without reading the haystack. RULER fills its haystack
+ * with real essays for the same reason.
+ */
+function mixedFillerLine(rng, banned) {
+  const r = rng();
+  const w = () => pick(rng, WORDS);
+  const n = () => int(rng, 0, 9999);
+  // Keep some log lines (and their banned-word guard), then everything else a
+  // repository or a mailbox really contains. Nothing below uses SERVICES or a
+  // log level, so the banned event can only come from the log branch.
+  if (r < 0.25) return fillerLine(rng, banned);
+  if (r < 0.34) return `const ${w()} = ${w()}(${w()}_${w()}, { ${w()}: ${n()} });`;
+  if (r < 0.42) return `  if (${w()}.${w()} > ${n()}) return ${w()}.${w()}();`;
+  if (r < 0.5) return `def ${w()}_${w()}(x, *, ${w()}=None): return x.${w()} or ${n()}`;
+  if (r < 0.58) return `    "${w()}_${w()}": ${JSON.stringify(pick(rng, [`${w()}-${n()}`, n(), true, [w(), w()]]))},`;
+  if (r < 0.66) return `SELECT ${w()}, count(*) FROM ${w()}_${w()} WHERE ${w()} = ${n()} GROUP BY 1;`;
+  if (r < 0.72) return `| ${w()} | ${n()} | ${(rng() * 100).toFixed(2)}% |`;
+  if (r < 0.78) return `@@ -${n()},${int(rng, 1, 20)} +${n()},${int(rng, 1, 20)} @@ ${w()} ${w()}`;
+  if (r < 0.82) return `${pick(rng, ["+", "-"])}   ${w()} ${w()}(${w()});`;
+  if (r < 0.88) return `## ${w()[0].toUpperCase()}${w().slice(1)} ${w()}`;
+  if (r < 0.93) return `- ${w()}: ${w()} (${n()} ${pick(rng, ["ms", "req", "rows"])})`;
+  if (r < 0.97) return `From: ${w()}.${w()}@${w()}.internal Subject: ${w()} ${w()}`;
+  return `$ ${w()} --${w()} ${n()} | tee ${w()}.out`;
+}
+
+/**
  * Build the facts for one case. Returns { facts: [{text, depth}], question, answer,
  * grader }. Facts carry a depth (0..1) so the corpus builder can place them.
  */
@@ -149,7 +178,16 @@ export function buildTask(family, rng, { depth = 0.5, hops = 4, updates = 5, cou
     case "latest": {
       const svc = `${pick(rng, SERVICES)}-${name(rng, 2)}`;
       const days = Array.from({ length: updates }, (_, i) => i + 3 + i * 4); // strictly increasing, distinct
-      const owners = Array.from({ length: updates }, () => `team-${name(rng, 2)}`);
+      // Distinct owners: a repeated one would carry the answer in two facts, so
+      // the newest could be found without comparing the timestamps.
+      const ownerSet = new Set();
+      const owners = [];
+      while (owners.length < updates) {
+        const owner = `team-${name(rng, 2)}`;
+        if (ownerSet.has(owner)) continue;
+        ownerSet.add(owner);
+        owners.push(owner);
+      }
       const facts = days.map((day, i) => ({ text: `${`2026-12-${String(Math.min(day, 28)).padStart(2, "0")}T09:00:00Z`} OWNERSHIP service=${svc} owner=${owners[i]}`, depth: rng() }));
       // put the newest assignment early, the oldest last, so file order misleads
       facts[updates - 1].depth = Math.min(depth, 0.2) * rng();
@@ -328,12 +366,14 @@ export function buildTask(family, rng, { depth = 0.5, hops = 4, updates = 5, cou
  * Returns an array of { path, content } documents (several "files", so repo
  * delivery has realistic structure) and the exact token estimate.
  */
-export function buildCorpus(rng, tokens, facts, { files = 0, banned } = {}) {
+export function buildCorpus(rng, tokens, facts, { files = 0, banned, filler = "logs" } = {}) {
   const targetChars = Math.max(2000, tokens * CHARS_PER_TOKEN);
+  if (filler !== "logs" && filler !== "mixed") throw new Error(`unknown filler mode: ${filler}`);
+  const line = filler === "mixed" ? mixedFillerLine : fillerLine;
   const lines = [];
   let chars = 0;
   while (chars < targetChars) {
-    const l = fillerLine(rng, banned);
+    const l = line(rng, banned);
     lines.push(l);
     chars += l.length + 1;
   }
@@ -360,7 +400,7 @@ export function buildCorpus(rng, tokens, facts, { files = 0, banned } = {}) {
  *
  * spec: { type: "longctx", seed, families, tokens: [..], depths: [..],
  *         delivery: "inline"|"repo"|"command", commandMode: "dump"|"free",
- *         repeats, hops, mustPass, tags }
+ *         filler: "logs"|"mixed", repeats, hops, mustPass, tags }
  */
 export function expandLongCtx(spec) {
   const families = spec.families ?? FAMILIES;
@@ -375,7 +415,9 @@ export function expandLongCtx(spec) {
       for (const depth of family === "needle" || family === "multihop" ? depths : [depths[0]])
         for (const delivery of deliveries)
           for (let rep = 0; rep < repeats; rep++) {
-            const id = `lc-${family}-${fmt(tokens)}-d${Math.round(depth * 100)}-${delivery}-s${seed}r${rep}`;
+            // The filler mode changes the material, so it is part of the case id
+            // (a baseline recorded on one corpus never silently scores the other).
+            const id = `lc-${family}-${fmt(tokens)}-d${Math.round(depth * 100)}-${delivery}-s${seed}r${rep}${spec.filler === "mixed" ? "-mixed" : ""}`;
             const caseSeed = hashSeed(String(seed), id);
             // build the facts now (cheap) so the grader is known without building the corpus
             const built = buildTask(family, mulberry32(caseSeed), { ...spec.params, depth });
@@ -399,7 +441,7 @@ export function expandLongCtx(spec) {
               grader: task.grader,
               expected: task.answer,
               build() {
-                const corpus = buildCorpus(mulberry32(caseSeed ^ 0x9e3779b9), tokens, task.facts, { banned: task.banned });
+                const corpus = buildCorpus(mulberry32(caseSeed ^ 0x9e3779b9), tokens, task.facts, { banned: task.banned, filler: spec.filler });
                 const instructions = "Answer from the material only. End your reply with one line: ANSWER: <answer>";
                 if (delivery === "command") {
                   const text = corpus.docs.map((d) => d.content).join("");

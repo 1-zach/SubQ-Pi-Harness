@@ -3,6 +3,7 @@
 //   passAtK      unbiased pass@k estimator (Chen et al. 2021): 1 - C(n-c,k)/C(n,k)
 //   wilson       Wilson score interval for a pass rate (honest at small n)
 //   signTest     exact two-sided binomial sign test over paired case flips
+//   pairedBootstrap  seeded percentile CI and p for the mean paired difference
 //   aggregate    per-case and overall pass rates, cost and token totals
 //   contextCurve accuracy per context-size bucket and the effective context length
 
@@ -73,6 +74,47 @@ export function signTest(worse, better) {
   return Math.min(1, 2 * tail);
 }
 
+/** Deterministic PRNG (mulberry32) so a bootstrap can be replayed from its seed. */
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Paired bootstrap over the independent units (cases): `diffs` is one number
+ * per matched case (candidate minus baseline pass rate or cost). Resamples case
+ * indices with replacement, keeps both arms of a pair together, and reports the
+ * mean difference with a percentile 95% interval and a two-sided bootstrap
+ * p-value. Non-finite entries are dropped, never scored as 0. The p-value is
+ * the achieved significance level with the Phipson & Smyth +1 correction, so a
+ * finite number of resamples never reports p = 0. Deterministic for a seed.
+ */
+export function pairedBootstrap(diffs, { iterations = 2000, seed = 1 } = {}) {
+  const d = [...diffs].filter((x) => Number.isFinite(x));
+  if (!d.length) return null;
+  const n = d.length;
+  const meanDelta = d.reduce((a, b) => a + b, 0) / n;
+  const random = mulberry32(seed);
+  const means = [];
+  for (let it = 0; it < iterations; it++) {
+    let sum = 0;
+    for (let i = 0; i < n; i++) sum += d[Math.floor(random() * n)];
+    means.push(sum / n);
+  }
+  means.sort((a, b) => a - b);
+  const quantile = (q) => means[Math.min(iterations - 1, Math.max(0, Math.floor(q * (iterations - 1))))];
+  const atMost = means.filter((x) => x <= 0).length;
+  const atLeast = means.filter((x) => x >= 0).length;
+  const p = Math.min(1, 2 * Math.min((atMost + 1) / (iterations + 1), (atLeast + 1) / (iterations + 1)));
+  return { n, meanDelta, ci95: { low: quantile(0.025), high: quantile(0.975) }, p, iterations, seed };
+}
+
 const SCORED = new Set(["pass", "fail"]);
 
 /**
@@ -118,6 +160,8 @@ export function aggregate(results, { k = [1] } = {}) {
       perCase[caseId] = {
         n: s.length, passed: c, errors: e, skipped: sk,
         passRate: s.length ? c / s.length : null,
+        // The spend of this case's trials: the unit of a paired cost comparison.
+        costUsd: trials.reduce((a, t) => a + (t.usage?.costUsd ?? 0), 0),
         meanScore,
         tags: trials[0]?.tags ?? [],
         contextTokens: trials[0]?.contextTokens ?? null,
@@ -202,6 +246,29 @@ export function contextCurve(results, { threshold = 0.8 } = {}) {
     curves[model] = { points, effectiveContextTokens: effective, threshold };
   }
   return curves;
+}
+
+/**
+ * Cohen's kappa for two label sequences (inter-rater agreement beyond chance).
+ * Use it to validate a grader against hand labels before trusting its score.
+ * null when there is nothing to compare; 1 for perfect agreement.
+ */
+export function cohensKappa(a, b) {
+  const n = Math.min(a.length, b.length);
+  if (n === 0) return null;
+  const labels = [...new Set([...a.slice(0, n), ...b.slice(0, n)])];
+  const countA = new Map();
+  const countB = new Map();
+  let agree = 0;
+  for (let i = 0; i < n; i++) {
+    if (a[i] === b[i]) agree++;
+    countA.set(a[i], (countA.get(a[i]) ?? 0) + 1);
+    countB.set(b[i], (countB.get(b[i]) ?? 0) + 1);
+  }
+  const observed = agree / n;
+  const expected = labels.reduce((sum, l) => sum + ((countA.get(l) ?? 0) / n) * ((countB.get(l) ?? 0) / n), 0);
+  if (expected === 1) return observed === 1 ? 1 : 0;
+  return (observed - expected) / (1 - expected);
 }
 
 export function formatTokens(n) {

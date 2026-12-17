@@ -17,7 +17,7 @@ interface AnchorableMessage {
  * assistant turn. Idempotent: an earlier anchor (marked) is replaced, not
  * stacked. Returns a new array and never mutates the input.
  */
-export function anchorTail<T extends AnchorableMessage>(messages: readonly T[], block: string, options: { maxChars?: number; marker?: string; remove?: boolean } = {}): T[] {
+export function anchorTail<T extends AnchorableMessage>(messages: readonly T[], block: string, options: { maxChars?: number; marker?: string; remove?: boolean; append?: boolean } = {}): T[] {
   const marker = options.marker ?? TAIL_ANCHOR_MARKER;
   const text = String(block ?? "").trim();
   // An empty block normally means "nothing to do"; with remove it strips the
@@ -26,6 +26,19 @@ export function anchorTail<T extends AnchorableMessage>(messages: readonly T[], 
   const maxChars = Math.max(0, options.maxChars ?? 1_200);
   const bounded = text.length > maxChars ? `${text.slice(0, maxChars - 1)}…` : text;
   const anchor = text ? `\n\n${marker}\n${bounded}` : "";
+
+  if (options.append) {
+    // Keep the anchor as the LAST message: editing an earlier user message
+    // invalidates the whole prompt cache after it (measured: 9x cost at 3.5M).
+    const hasMarker = (m: T) =>
+      m.role === "user" &&
+      (typeof m.content === "string"
+        ? m.content.includes(marker)
+        : Array.isArray(m.content) && m.content.some((part: any) => part?.type === "text" && String(part.text ?? "").includes(marker)));
+    const kept = messages.filter((m) => !hasMarker(m));
+    if (!text) return kept;
+    return [...kept, { role: "user", content: anchor.trimStart() } as T];
+  }
 
   let last = -1;
   for (let i = messages.length - 1; i >= 0; i--) if (messages[i]?.role === "user") { last = i; break; }

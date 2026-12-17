@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { CLEARED_PREFIX, pruneToolResults, truncateToolResults, type ContextMessage } from "../src/context-edit.ts";
+import { LEGACY_MASK } from "../src/runtime/context-mask.ts";
 
 const big = (toolName: string, chars = 10_000, extra: Partial<ContextMessage> = {}): ContextMessage => ({
   role: "toolResult",
@@ -45,6 +46,26 @@ test("small results, error results and already-cleared results are kept", () => 
   const { messages: out, pruned } = pruneToolResults(messages, { keepRecent: 1, minChars: 4_000, minTotalChars: 0 });
   assert.equal(pruned, 0, "nothing worth clearing: the last is recent, the rest are exempt");
   assert.equal(out, messages, "the original array is returned when nothing changed");
+});
+
+test("a text block whose text is not a string counts as zero chars", () => {
+  const messages: ContextMessage[] = [
+    { role: "toolResult", toolName: "bash", content: [{ type: "text", text: 42 as unknown as string }], isError: false },
+  ];
+  const { pruned, savedChars } = pruneToolResults(messages, { keepRecent: 0, minChars: 0, minTotalChars: 0 });
+  assert.equal(pruned, 0, "a malformed text block saves nothing, so nothing is cleared");
+  assert.equal(savedChars, 0);
+});
+
+test("empty content is not treated as an already-cleared stub", () => {
+  // A tool result may carry no blocks at all: alreadyCleared must not read
+  // past the end of the array.
+  const messages: ContextMessage[] = [
+    { role: "toolResult", toolName: "bash", content: [], isError: false },
+    big("bash"),
+  ];
+  const { pruned } = pruneToolResults(messages, { keepRecent: 1, minChars: 0, minTotalChars: 0 });
+  assert.equal(pruned, 0, "an empty result has nothing to clear");
 });
 
 test("clearing is idempotent: a stub is never cleared again", () => {
@@ -246,4 +267,169 @@ test("truncation never duplicates text, claims a negative elision, or splits a s
     }
   }
   assert.ok(truncatedRounds > 20, `only ${truncatedRounds} rounds actually truncated`);
+});
+
+// ---------------------------------------------------------------------------
+// the clearing frontier (`step`): hysteresis so the cached prompt prefix holds
+// ---------------------------------------------------------------------------
+
+/** Characters as pruneToolResults counts them (an image is 5,400). */
+function charsCounted(content: unknown): number {
+  if (typeof content === "string") return content.length;
+  return (content as any[]).reduce((n: number, block: any) => n + (block.type === "image" ? 5_400 : String(block.text).length), 0);
+}
+
+const stubFor = (toolName: string, chars: number) => `${CLEARED_PREFIX} ${toolName} was cleared to save context (${chars} chars). Re-run the tool if you need it again.`;
+
+/**
+ * pruneToolResults as it was before `step` existed (a newest-first walk that
+ * skipped the newest keepRecent results): step 1 must reproduce it exactly.
+ */
+function pruneBeforeStep(messages: readonly ContextMessage[], o: { keepRecent: number; minChars: number; minTotalChars: number }) {
+  const edits = new Map<number, string>();
+  let saved = 0;
+  let seen = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (m.role !== "toolResult") continue;
+    seen += 1;
+    const first = typeof m.content === "string" ? m.content : (m.content as any[])[0]?.text;
+    if (seen <= o.keepRecent || m.isError || (typeof first === "string" && first.startsWith(CLEARED_PREFIX))) continue;
+    const chars = charsCounted(m.content);
+    if (chars < o.minChars) continue;
+    const stub = stubFor(m.toolName ?? "a tool", chars);
+    edits.set(i, stub);
+    saved += chars - stub.length;
+  }
+  if (edits.size === 0 || saved < o.minTotalChars) return { messages, pruned: 0, savedChars: 0 };
+  return {
+    messages: messages.map((m, i) => (edits.has(i) ? { ...m, content: [{ type: "text", text: edits.get(i) }] } : m)),
+    pruned: edits.size,
+    savedChars: saved,
+  };
+}
+
+const FILLER = "x".repeat(14_000);
+
+/** A seeded transcript: text, string and image results, errors, and old stubs long enough to matter. */
+function randomTranscript(rng: () => number, length: number): ContextMessage[] {
+  const out: ContextMessage[] = [{ role: "user", content: [{ type: "text", text: "do the task" }] }];
+  for (let i = 0; i < length; i++) {
+    if (rng() < 0.3) {
+      out.push({ role: "assistant", content: [{ type: "text", text: `step ${i}` }] });
+      continue;
+    }
+    const size = Math.floor(rng() * FILLER.length);
+    const kind = rng();
+    const content =
+      kind < 0.1 ? FILLER.slice(0, size)
+        : kind < 0.15 ? [{ type: "image", data: "abc", mimeType: "image/png" }]
+          : kind < 0.22 ? [{ type: "text", text: `${stubFor("read", 9_000)} ${FILLER.slice(0, size)}` }]
+            : [{ type: "text", text: FILLER.slice(0, size) }];
+    out.push({ role: "toolResult", toolName: rng() < 0.5 ? "bash" : "read", toolCallId: `c${i}`, isError: rng() < 0.1, content });
+  }
+  return out;
+}
+
+test("step 1, and no step at all, is exactly the old behaviour: everything beyond the newest keepRecent", () => {
+  const rng = lcg(20261216);
+  let prunedRounds = 0;
+  for (let round = 0; round < 300; round++) {
+    const messages = randomTranscript(rng, Math.floor(rng() * 50));
+    // minChars >= 200 keeps every candidate longer than its stub, where the old code had no guard.
+    const o = { keepRecent: Math.floor(rng() * 16), minChars: 200 + Math.floor(rng() * 12_000), minTotalChars: Math.floor(rng() * 60_000) };
+    const expected = pruneBeforeStep(messages, o);
+    assert.deepEqual(pruneToolResults(messages, { ...o, step: 1 }), expected, `round ${round}`);
+    assert.deepEqual(pruneToolResults(messages, o), expected, `round ${round}: no step`);
+    if (expected.pruned > 0) prunedRounds += 1;
+  }
+  assert.ok(prunedRounds > 60, `only ${prunedRounds} rounds cleared anything`);
+});
+
+test("pruneToolResults' own defaults are the legacy mask", () => {
+  // The hook passes the parsed mask; anything else calling with no options
+  // must get the same policy, not a second definition of "legacy".
+  const rng = lcg(7);
+  let prunedRounds = 0;
+  for (let round = 0; round < 60; round++) {
+    const messages = randomTranscript(rng, 10 + Math.floor(rng() * 40));
+    const legacy = pruneToolResults(messages, LEGACY_MASK);
+    assert.deepEqual(pruneToolResults(messages), legacy, `round ${round}`);
+    if (legacy.pruned > 0) prunedRounds += 1;
+  }
+  assert.ok(prunedRounds > 10, `only ${prunedRounds} rounds cleared anything`);
+});
+
+test("with a step the cleared set moves only when the frontier crosses a step, and only grows", () => {
+  // keep 10, step 20: with R results, the first floor((R - 10) / 20) * 20 of them may be cleared.
+  const policy = { keepRecent: 10, minChars: 600, minTotalChars: 0, step: 20 };
+  const rng = lcg(42);
+  const transcript: ContextMessage[] = [{ role: "user", content: [{ type: "text", text: "go" }] }];
+  const eligible = (m: ContextMessage) => !m.isError && !String((m.content as any[])[0].text).startsWith(CLEARED_PREFIX) && charsCounted(m.content) >= policy.minChars;
+  let previous = new Set<string>();
+  let previousOut: ContextMessage[] = [];
+  let previousFrontier = 0;
+  const bands = new Map<number, Set<string>>();
+  for (let r = 1; r <= 95; r++) {
+    const i = r - 1;
+    transcript.push({ role: "assistant", content: [{ type: "text", text: `call ${r}` }] });
+    const text = i % 11 === 4 ? `${stubFor("read", 9_000)} ${"y".repeat(800)}` : "x".repeat(i % 5 === 0 ? 300 : 700 + Math.floor(rng() * 5_000));
+    transcript.push({ role: "toolResult", toolName: "read", toolCallId: `c${i}`, isError: i % 7 === 3, content: [{ type: "text", text }] });
+    const out = pruneToolResults(transcript, policy);
+    const cleared = new Set(out.messages.filter((m, k) => m !== transcript[k]).map((m) => m.toolCallId!));
+    const frontier = Math.max(0, Math.floor((r - 10) / 20) * 20);
+    const results = transcript.filter((m) => m.role === "toolResult");
+    // Exactly the eligible results before the frontier: errors, small results and old stubs stay as they are.
+    assert.deepEqual(cleared, new Set(results.slice(0, frontier).filter(eligible).map((m) => m.toolCallId!)), `R=${r}`);
+    for (const id of previous) assert.ok(cleared.has(id), `R=${r}: ${id} was cleared before and is back`);
+    if (frontier === previousFrontier) {
+      assert.deepEqual(cleared, previous, `R=${r}: the cleared set changed inside a step`);
+      // The cache property itself: the last request is a byte-identical prefix of this one.
+      assert.deepEqual(out.messages.slice(0, previousOut.length), previousOut, `R=${r}: an earlier message was rewritten inside a step`);
+    }
+    if (!bands.has(frontier)) bands.set(frontier, cleared);
+    previous = cleared;
+    // A copy: with nothing cleared the result IS the transcript, which grows.
+    previousOut = [...out.messages];
+    previousFrontier = frontier;
+  }
+  assert.deepEqual([...bands.keys()], [0, 20, 40, 60, 80], "the frontier advances every 20 results once 10 are kept");
+  assert.equal(bands.get(0)!.size, 0, "nothing is cleared before R reaches keepRecent + step");
+  assert.ok([...bands.get(20)!].every((id) => Number(id.slice(1)) < 20), "the first step clears only the first 20 results");
+  assert.ok(bands.get(40)!.size > bands.get(20)!.size, "each step clears more");
+});
+
+test("a step below 1 or not finite is step 1; a fractional step or keepRecent is floored", () => {
+  const messages = Array.from({ length: 12 }, (_, i) => big("read", 5_000, { toolCallId: `c${i}` }));
+  const base = { keepRecent: 2, minChars: 100, minTotalChars: 0 };
+  const one = pruneToolResults(messages, { ...base, step: 1 });
+  assert.equal(one.pruned, 10);
+  for (const step of [0, -3, 0.5, Number.NaN, Number.POSITIVE_INFINITY]) assert.deepEqual(pruneToolResults(messages, { ...base, step }), one, `step ${step}`);
+  // 12 results, keep 2: step 4 clears floor(10 / 4) * 4 = 8, and 4.9 is 4.
+  assert.equal(pruneToolResults(messages, { ...base, step: 4 }).pruned, 8);
+  assert.equal(pruneToolResults(messages, { ...base, step: 4.9 }).pruned, 8);
+  assert.equal(pruneToolResults(messages, { ...base, step: 11 }).pruned, 0, "fewer than keepRecent + step results: nothing yet");
+  assert.deepEqual(pruneToolResults(messages, { ...base, keepRecent: 2.5 }), one, "keepRecent 2.5 keeps 2, as the newest-first walk did");
+  assert.equal(pruneToolResults(messages, { ...base, keepRecent: Number.NaN }).pruned, 0, "a keepRecent that is not a number clears nothing, not everything");
+});
+
+test("a result no longer than its stub is never replaced by it, so editing never grows the context", () => {
+  // A bash stub for a 112-char result is itself 112 chars: the boundary.
+  assert.equal(stubFor("bash", 112).length, 112);
+  const messages = [big("bash", 5), big("bash", 112), big("bash", 113), big("read", 10_000), big("read", 10)];
+  const out = pruneToolResults(messages, { keepRecent: 1, minChars: 0, minTotalChars: 0 });
+  assert.equal(out.pruned, 2, "only the 113- and 10,000-char results shrink");
+  assert.equal(out.messages[0], messages[0]);
+  assert.equal(out.messages[1], messages[1]);
+  assert.equal(out.savedChars, 1 + (10_000 - stubFor("read", 10_000).length));
+
+  const rng = lcg(99);
+  for (let round = 0; round < 100; round++) {
+    const transcript = randomTranscript(rng, Math.floor(rng() * 40));
+    const pruned = pruneToolResults(transcript, { keepRecent: Math.floor(rng() * 4), minChars: Math.floor(rng() * 300), minTotalChars: 0, step: 1 + Math.floor(rng() * 6) });
+    const before = transcript.reduce((n, m) => n + charsCounted(m.content), 0);
+    const after = pruned.messages.reduce((n, m) => n + charsCounted(m.content), 0);
+    assert.equal(before - after, pruned.savedChars, `round ${round}: savedChars does not match`);
+    assert.ok(pruned.savedChars >= 0 && pruned.messages.every((m, i) => m === transcript[i] || charsCounted(m.content) < charsCounted(transcript[i]!.content)), `round ${round}: a rewrite did not shrink`);
+  }
 });

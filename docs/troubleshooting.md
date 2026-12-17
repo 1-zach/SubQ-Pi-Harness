@@ -20,6 +20,65 @@ running the harness in a live fleet box; the code references are in
 - Infra errors are never scored against a model in evals: they are retried and
   then recorded as `error`, not `fail`.
 
+## A model call that hangs for minutes (stall watchdog)
+
+Symptom: the agent sits on one model call for minutes and then often answers
+with a handful of tokens. Fleet, 48 h, 11 boxes, 34,340 calls: 31 took over 3
+minutes and 6 over 10 (max 1,225 s), e.g. 1,120 s for 114 output tokens.
+Replayed against `api.subq.ai/v1/chat/completions` with a captured payload,
+such a call gets HTTP 200 (`text/event-stream`) after ~15 s and then only SSE
+comments (`: keepalive`) every 15 s, never a `data:` event. Pi's HTTP idle
+timeout (300 s) never fires because each keepalive resets it, and the SDK
+timeout only covers getting the response. A healthy stream sends its first
+`data:` event within a second and never goes 2 s without one. The stall is tied
+to the exact message prefix: the same messages stall again (even with another
+`user`, `seed` or `max_tokens`, or one more message appended), while a
+zero-width space added to the last message's text answers in about a second.
+
+What the harness does (`src/runtime/stall-watchdog.ts`, on by default):
+
+- It watches streaming chat requests (POST `.../chat/completions` with
+  `"stream": true`) to the SubQ host (`providers.subq.baseUrl` in
+  `~/.pi/agent/models.json`, else `api.subq.ai`). Everything else passes
+  through untouched, and the stream's bytes pass through unchanged.
+- No `data:` line within the limit after the request started (keepalives do not
+  count; the limit grows with the prompt, x(1 + tokens/1M), so a 4M-token
+  prefill gets 5x), or none for the limit once data flowed: the request is
+  aborted and fails with `Stream stalled on <host>: no data in 90 s (keepalives
+  only), timed out by the harness stall watchdog`, which Pi retries like any
+  timeout.
+- The router retries the same model once, with no cooldown; a second stall of
+  that model within 10 minutes cools it down (60 s, doubling) and fails over.
+- The stalled message prefix is remembered (per host, in memory, the last 50).
+  Every later request that starts with it gets one zero-width space appended to
+  the last text of that prefix, the same bytes on every call, so the
+  conversation never re-enters the stuck prefix and the prompt cache keeps
+  working. A rewrite that stalls too gets one more, up to 3; after that the
+  request goes out unchanged. A request whose prefix never stalled is never
+  rewritten.
+
+Settings: `subqHarness.stallTimeoutSec` in the global `~/.pi/agent/settings.json`
+(seconds, default 90, also the limit for a gap once data flowed; `0` or `"off"`
+disables), `PI_SUBQ_STALL_TIMEOUT` wins (an empty value counts as unset), and
+`subqHarness.stallHosts` adds hosts (`["gw.example.org"]`). Stay well above 15 s:
+SubQ itself takes that long to send the headers. A change applies at the next Pi
+start or `/reload`.
+
+Each stall and each escape (the first rewrite around a stuck prefix) is one JSON
+line in `~/.pi/agent/state/stalls.jsonl` (`ts`, `host`, `phase` = `first`, `gap`
+or `escape`, `waitedMs`, `limitMs`, `promptChars`, `model`, `n` and `prefix` =
+the message count and hash of the prefix, `escapes` or `level`, `pid`), a guard
+event in the panel and `stalls N` on the HUD. To count:
+
+```bash
+wc -l ~/.pi/agent/state/stalls.jsonl                       # stalls and escapes
+grep -vc '"phase":"escape"' ~/.pi/agent/state/stalls.jsonl # stalls
+grep -c '"phase":"escape"' ~/.pi/agent/state/stalls.jsonl  # escapes
+```
+
+A stall line followed by an escape line with the same `prefix`, and no further
+stall for it, means the escape worked.
+
 ## Empty answers near the top of the window
 
 At ~3.9M input tokens an inline request can come back EMPTY (no error, one
@@ -52,6 +111,41 @@ output token). Treat that as a context failure, not a refusal:
   catastrophic block is not). A rule only guarantees that the command is
   assessed with that fact in mind.
 
+## Loop and churn breakers
+
+Two guards stop a model that goes round in circles. Each blocked call also
+tells the router that the model could not do the task (a capability signal
+that lowers its score at the next ranking). Both count per activation (the
+main session and each subagent), and both start over when a new prompt starts
+(`before_agent_start` with a user prompt, once per prompt; `agent_start` also
+fires for retries). A run started by an extension's custom message, such as a
+subagent's result, continues the task and keeps the counts.
+
+- `LOOP BREAKER:` the same bash command (spacing ignored) already failed three
+  times in a row within the task; a success before the third failure clears
+  its count. A blocked command never runs, so it cannot clear itself: only a
+  new prompt unblocks it.
+- `CHURN BREAKER:` one file was edited 12 times within one task. Besides a new
+  prompt, the count starts over when the work converged: a bash test command
+  (`npm test`, `node --test`, `pytest` and the other runners
+  `looksLikeTestCommand` knows) exits 0, or `verify` passes. The reset clears
+  every file, not just one, because a test run does not say which files it
+  vouches for.
+- Pure additions do not count. An `edit` whose every replacement keeps its
+  non-empty `oldText` whole at the start or the end of `newText` (text inserted
+  around an anchor), and a `write` whose content starts with the file's current
+  content (an append; files up to 4 MB are read to check), are not churn.
+  Creating a file counts, and so does a write whose file the harness cannot
+  read. Once the breaker has tripped it blocks every write and edit of that
+  file, additive or not, until a reset.
+- Why they reset: both counts used to live as long as the extension (the whole
+  process), so a `pi --mode rpc --continue` box running for hours hit the churn
+  limit on ordinary work, and a command the loop breaker blocked stayed blocked
+  in every later task of the session. A 24 h read-only profile of 11 boxes
+  found 22 edits blocked on `/home/user/.agent/research.md`, a notes file the
+  agent appends to every task - the largest single cause of failed edit calls
+  fleet-wide.
+
 ## Sandbox
 
 - It is opt-in: `subqHarness.sandbox` / `SUBQ_SANDBOX` (`"bwrap"` uses
@@ -69,6 +163,25 @@ output token). Treat that as a context failure, not a refusal:
   logs `EROFS` for `~/.npm/_cacache` (it may still install into the working
   tree). Add the cache directory to the writable set for a clean run:
   `"sandboxWritable": ["/home/<user>/.npm", "/home/<user>/.cache"]`.
+
+## Syntax check on edit
+
+- `EDIT REVERTED (syntax check): <path>:<line>:<col> ...` means
+  `subqHarness.syntaxCheck` / `PI_SUBQ_SYNTAX_CHECK` is `reject` and the edit
+  broke a file that parsed before. The file already has its old bytes back and
+  the result is an error: fix the edit and retry; there is nothing to clean up.
+- `SYNTAX CHECK: ... (the edit was kept)` is the same finding without the undo:
+  warn mode, a new file, a file that failed the check before the edit, or two
+  edits of one file in the same batch.
+- A false reject means the checker reads the language differently from the
+  project's toolchain. JavaScript is parsed by the running Node's V8, so syntax
+  only a build understands (decorators, other proposals) fails; Python by the
+  `python3` on PATH, so syntax newer than that interpreter fails (the message
+  names its version); JSON strictly, except tsconfig/jsconfig/`.vscode` style
+  files. The rule only rejects the edit that introduces the first such line, but
+  the fix is to set the project's `.pi/settings.json` to `"warn"` or `"off"`.
+- No note at all: the knob is off, the file type has no checker (JSX, Flow,
+  other languages), the file is over 2 MB, or the interpreter is missing.
 
 ## Context overhead and MCP servers
 

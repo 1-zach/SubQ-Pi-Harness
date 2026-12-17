@@ -13,7 +13,7 @@ import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { emit, HARNESS_VERSION, processState, type Role } from "./runtime/process-state.ts";
 import { writeAgentsMd } from "./runtime/init-agents.ts";
-import { AUTO, describeMode, parseModeArgs, writeSavedMode, type ModeSpec } from "./router/mode.ts";
+import { AUTO, describeMode, isExpired, parseModeArgs, writeSavedMode, type ModeSpec } from "./router/mode.ts";
 import { findPreset, PRESETS, TIER3_CHOICES } from "./router/presets.ts";
 import { modeNow, type RouterHandle, type RouterOptions } from "./router/register.ts";
 import { startPanel, type PanelHandle } from "./ui/web-panel.ts";
@@ -45,6 +45,15 @@ function updateSettings(file: string, mutate: (harness: Record<string, unknown>)
   writeSettingsObject(file, raw);
 }
 
+/** Move the entry matching `isCurrent` to the front: the selector has no preselection. */
+function currentFirst(options: string[], isCurrent: (option: string) => boolean): string[] {
+  const index = options.findIndex(isCurrent);
+  if (index <= 0) return options;
+  const picked = options[index];
+  if (!picked) return options;
+  return [picked, ...options.filter((_, i) => i !== index)];
+}
+
 export function modeSummary(): string {
   const ps = processState();
   const now = Date.now();
@@ -73,6 +82,9 @@ export function modeSummary(): string {
 /** Apply a mode and/or preset (session or saved). Returns the new summary. Used by commands and the panel. */
 export function applyModeChange(rt: HarnessRuntime, spec: ModeSpec | undefined, presetName: string | undefined, save: boolean, ctx?: ExtensionContext): string {
   const ps = processState();
+  // The picker can hand over a date that already passed; effectiveMode would
+  // then ignore the mode and the change would look like it did nothing.
+  if (spec?.until && isExpired(spec, Date.now())) return `--until ${spec.until} is in the past; the mode would expire immediately`;
   const preset = findPreset(presetName);
   if (spec) {
     if (save) {
@@ -132,14 +144,24 @@ export function applyModeArgs(rt: HarnessRuntime, args: string, ctx?: ExtensionC
   const parsed = parseModeArgs(trimmed);
   if (parsed.error) return { ok: false, message: parsed.error };
   if (parsed.show || !parsed.spec) return { ok: true, message: modeSummary() };
+  if (parsed.spec.until && isExpired(parsed.spec, Date.now())) return { ok: false, message: `--until ${parsed.spec.until} is in the past; the mode would expire immediately` };
+  if (parsed.spec.name === "pin" && ctx?.modelRegistry) {
+    // A typo here would otherwise be accepted and every later turn would fail
+    // with "pinned model ... is not in the catalog", with the pin still set.
+    const pin = parsed.spec.pin ?? "";
+    const slash = pin.indexOf("/");
+    const found = slash > 0 ? ctx.modelRegistry.find(pin.slice(0, slash), pin.slice(slash + 1)) : undefined;
+    if (!found) return { ok: false, message: `Unknown model ${pin}: it is not in this box's catalog, so pinning it would fail every turn. Use /mode auto to stay on all configured models.` };
+  }
   return { ok: true, message: applyModeChange(rt, parsed.spec, undefined, parsed.save, ctx) };
 }
 
 /** Set the frontier escalation target (roster key, or "auto"). */
 export function applyTier3(rt: HarnessRuntime, choice: string, save: boolean): { ok: boolean; message: string } {
   const ps = processState();
-  if (choice === "ergo") return { ok: false, message: "Amazon Ergo 1.0 needs AWS Bedrock credentials and a Bedrock provider entry; it is not configured on this machine." };
-  if (choice !== "auto" && !TIER3_CHOICES.some((c) => c.key === choice)) {
+  const chosen = TIER3_CHOICES.find((c) => c.key === choice);
+  if (chosen?.unavailable) return { ok: false, message: `${chosen.label} needs AWS Bedrock credentials and a Bedrock provider entry; it is not configured on this machine.` };
+  if (choice !== "auto" && !chosen) {
     return { ok: false, message: `Unknown target '${choice}'. Use ${TIER3_CHOICES.map((c) => c.key).join(", ")}, or auto.` };
   }
   ps.tier3 = choice === "auto" ? undefined : choice;
@@ -235,6 +257,19 @@ export function contextSummary(rt: HarnessRuntime, ctx: { modelRegistry?: { find
   return lines.join("\n");
 }
 
+/**
+ * Argument completions that never swallow the Enter that submits. The host
+ * accepts the highlighted completion on Enter, so an empty token (every option
+ * matches) or a token that is already an option must offer nothing: typing
+ * `/plan on` and pressing Enter used to re-complete instead of submitting.
+ */
+function completeArguments(options: string[], prefix: string): { value: string; label: string }[] | null {
+  const last = prefix.split(/\s+/).pop() ?? "";
+  if (last === "" || options.includes(last)) return null;
+  const items = options.filter((o) => o.startsWith(last)).map((o) => ({ value: prefix.slice(0, prefix.length - last.length) + o, label: o }));
+  return items.length ? items : null;
+}
+
 export function registerCommands(rt: HarnessRuntime): void {
   const { pi } = rt;
   const ps = processState();
@@ -268,11 +303,7 @@ export function registerCommands(rt: HarnessRuntime): void {
   // ---- /plan ---------------------------------------------------------------
   pi.registerCommand("plan", {
     description: "Plan without editing: /plan turns on the plan_readonly preset, /plan off returns to auto",
-    getArgumentCompletions: (prefix: string) => {
-      const last = prefix.split(/\s+/).pop() ?? "";
-      const items = ["on", "off"].filter((o) => o.startsWith(last)).map((o) => ({ value: prefix.slice(0, prefix.length - last.length) + o, label: o }));
-      return items.length ? items : null;
-    },
+    getArgumentCompletions: (prefix: string) => completeArguments(["on", "off"], prefix),
     handler: async (args, ctx: ExtensionContext) => {
       const off = args.trim().toLowerCase() === "off";
       const message = off
@@ -297,12 +328,7 @@ export function registerCommands(rt: HarnessRuntime): void {
   // ---- /budget ---------------------------------------------------------------
   pi.registerCommand("budget", {
     description: "Show or set the session spend cap: /budget [<usd> | off] [--save]",
-    getArgumentCompletions: (prefix: string) => {
-      const options = ["off", "10", "25", "50", "100", "--save"];
-      const last = prefix.split(/\s+/).pop() ?? "";
-      const items = options.filter((o) => o.startsWith(last)).map((o) => ({ value: prefix.slice(0, prefix.length - last.length) + o, label: o }));
-      return items.length ? items : null;
-    },
+    getArgumentCompletions: (prefix: string) => completeArguments(["off", "--save"], prefix),
     handler: async (args, ctx: ExtensionContext) => {
       const tokens = args.trim().split(/\s+/).filter(Boolean);
       const save = tokens.includes("--save");
@@ -349,6 +375,12 @@ export function registerCommands(rt: HarnessRuntime): void {
     description: "Toggle the root orchestrator write-lock (/orchestrator on | off)",
     handler: async (args, ctx: ExtensionContext) => {
       const normalized = args.trim().toLowerCase();
+      // A bare /orchestrator toggles, but a typo must not silently lock the
+      // session out of writing: anything else than on or off is a usage error.
+      if (normalized !== "" && normalized !== "on" && normalized !== "off") {
+        ctx.ui.notify("Usage: /orchestrator [on | off]", "error");
+        return;
+      }
       const next = normalized === "on" ? true : normalized === "off" ? false : !ps.lock;
       rt.setConfiguredLock(next, ctx);
       rt.refresh(ctx);
@@ -371,7 +403,24 @@ export function registerCommands(rt: HarnessRuntime): void {
       "pin…: always use one model, no failover",
       "clear preset",
     ];
-    const choice = await ctx.ui.select("Harness mode", options);
+    // The selector has no preselection: put the active choice first so Enter
+    // keeps the current mode instead of silently switching to the first entry.
+    const now = modeNow(Date.now());
+    const presetNow = ps.sessionPreset ?? ps.savedPreset;
+    const choice = await ctx.ui.select(
+      "Harness mode",
+      currentFirst(options, (option) =>
+        presetNow
+          ? option.startsWith(`preset ${presetNow}:`)
+          : now.name === "auto"
+            ? option.startsWith("auto:")
+            : now.name === "subq-only"
+              ? option.startsWith("subq-only:")
+              : now.name === "providers"
+                ? option.startsWith("providers")
+                : option.startsWith("pin"),
+      ),
+    );
     if (!choice) return;
     let spec: ModeSpec | undefined;
     let preset: string | undefined;
@@ -431,12 +480,8 @@ export function registerCommands(rt: HarnessRuntime): void {
     ctx.ui.notify(result.message, result.ok ? "info" : "error");
   };
 
-  const modeCompletions = (prefix: string) => {
-    const options = ["auto", "subq-only", "providers", "pin", ...PRESETS.map((p) => p.name), "--until", "--save", "status"];
-    const last = prefix.split(/\s+/).pop() ?? "";
-    const items = options.filter((o) => o.startsWith(last)).map((o) => ({ value: prefix.slice(0, prefix.length - last.length) + o, label: o }));
-    return items.length ? items : null;
-  };
+  const modeCompletions = (prefix: string) =>
+    completeArguments(["auto", "subq-only", "providers", "pin", ...PRESETS.map((p) => p.name), "--until", "--save", "status"], prefix);
 
   const modeDescription =
     "Choose which models the harness may use: /harness-mode [auto | subq-only | providers <a,b> | pin <provider/model> | <preset>] [--until YYYY-MM-DD] [--save]";
@@ -451,7 +496,10 @@ export function registerCommands(rt: HarnessRuntime): void {
       const save = tokens.includes("--save");
       let choice = tokens.find((t) => t !== "--save");
       if (!choice && ctx.hasUI && ctx.mode !== "print" && ctx.mode !== "json") {
-        const picked = await ctx.ui.select("Frontier escalation target", [...TIER3_CHOICES.map((c) => `${c.key}: ${c.label}`), "auto: let the router decide"]);
+        const targets = [...TIER3_CHOICES.filter((c) => !c.unavailable).map((c) => `${c.key}: ${c.label}`), "auto: let the router decide"];
+        // Same for /tier3: Enter on the first entry must not change the target.
+        const active = ps.tier3 ?? "auto";
+        const picked = await ctx.ui.select("Frontier escalation target", currentFirst(targets, (target) => target.split(":")[0] === active));
         if (!picked) return;
         choice = picked.split(":")[0];
       }
@@ -534,7 +582,7 @@ export function registerCommands(rt: HarnessRuntime): void {
   // ---- /router-ui --------------------------------------------------------------
   pi.registerCommand("router-ui", {
     description: "Local control panel in your browser (127.0.0.1, one-time token): /router-ui [start | stop | status]",
-    getArgumentCompletions: (prefix: string) => ["start", "stop", "status"].filter((o) => o.startsWith(prefix)).map((o) => ({ value: o, label: o })),
+    getArgumentCompletions: (prefix: string) => completeArguments(["start", "stop", "status"], prefix),
     handler: async (args, ctx: ExtensionContext) => {
       const sub = args.trim().toLowerCase() || "start";
       if (rt.role() !== "root") {

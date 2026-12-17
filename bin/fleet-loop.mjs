@@ -265,6 +265,7 @@ export class SupervisedLoop {
     this.maxAttempts = opts.maxAttempts ?? DEFAULTS.maxAttempts;
     this.maxRestarts = opts.maxRestarts ?? DEFAULTS.maxRestarts;
     this.killGraceMs = opts.killGraceMs ?? 5_000;
+    this.killForceMs = opts.killForceMs ?? 1_000;
     this.cwd = opts.cwd ?? process.cwd();
     this.runAgent = opts.runAgent; // (taskFile, { onActivity }) => { promise: Promise<{code}>, kill(): void }
     this.now = opts.now ?? (() => Date.now());
@@ -323,7 +324,7 @@ export class SupervisedLoop {
               } catch {
                 // already gone
               }
-              await Promise.race([Promise.resolve(handle?.promise).catch(() => {}), delay(1_000)]);
+              await Promise.race([Promise.resolve(handle?.promise).catch(() => {}), delay(this.killForceMs)]);
             }
             finish("wedge");
           })();

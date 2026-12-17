@@ -29,7 +29,9 @@ export function parsePresets(source) {
     }
     presets.push({ name: name[1], description, subqOnly, lock });
   }
-  const tier3 = [...source.matchAll(/\{\s*key:\s*"([^"]+)",\s*label:\s*"([^"]+)"\s*\}/g)].map((m) => ({ key: m[1], label: m[2] }));
+  // [^}]* so a choice carrying extra fields (e.g. unavailable: true) is not
+  // silently dropped from the generated doc.
+  const tier3 = [...source.matchAll(/\{\s*key:\s*"([^"]+)",\s*label:\s*"([^"]+)"[^}]*\}/g)].map((m) => ({ key: m[1], label: m[2] }));
   return { presets, tier3 };
 }
 

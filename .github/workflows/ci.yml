@@ -38,16 +38,29 @@ jobs:
       # The coverage floors are enforced on the linux leg only: they match the
       # local verify gate (.pi/settings.json), where 97.9% lines / 86.2%
       # branches were measured, and the single Windows runner is the scarce one.
-      - name: Harness unit tests with the coverage floor (linux)
+      # The global floors are the gate's floor; the ratchet below them stops a
+      # well-covered module from hiding a weak one (per-file baseline, new-file
+      # floor, and every source file must be loaded by some test at all).
+      - name: Harness unit tests with the coverage floor and the per-file ratchet (linux)
         if: matrix.os == 'linux'
         working-directory: packages/subq-harness
-        run: node --test --experimental-test-coverage --test-coverage-lines=97 --test-coverage-branches=87 test/*.test.ts
+        run: node --test --experimental-test-coverage --test-coverage-lines=97 --test-coverage-branches=87 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage-harness.lcov test/*.test.ts && node ../../scripts/coverage-ratchet.mjs coverage-harness.lcov
         env:
           SUBQ_API_KEY: ci-dummy-key-never-used
       - name: Harness unit tests (other runners)
         if: matrix.os != 'linux'
         working-directory: packages/subq-harness
         run: node --test test/*.test.ts
+        env:
+          SUBQ_API_KEY: ci-dummy-key-never-used
+      # Repeat runs answer "is it flaky"; retries would only hide it. Any test
+      # that fails in some runs and not others is reported, with an OD/NOD probe
+      # (order-dependent or not). Advisory: a flake must not block an unrelated
+      # merge, but it should be visible where it happened.
+      - name: Flake canary (harness suite, 3 runs)
+        if: matrix.os == 'linux'
+        continue-on-error: true
+        run: node scripts/flake-hunt.mjs --runs 3 packages/subq-harness/test/*.test.ts
         env:
           SUBQ_API_KEY: ci-dummy-key-never-used
       # One command per step: on Windows the run shell is PowerShell, which only
@@ -71,6 +84,30 @@ jobs:
         run: node bin/pi-eval.mjs selftest evals/suites/longctx-fidelity.json --filter "tag:ctx-64K"
       - name: Secret scanner tests
         run: node --test scripts/test/*.test.mjs
+
+  # In-diff mutation check: coverage says a line ran, mutation says a test
+  # would notice it changing. scripts/mutation-check.mjs maps each changed
+  # source file to its test by the repo's naming convention and mutates only
+  # the changed lines, so a PR pays for its own diff, not the whole file.
+  # Advisory until its runtime on the shared runner is measured.
+  mutation-check:
+    if: github.event_name == 'pull_request'
+    name: mutation-check (in-diff)
+    continue-on-error: true
+    runs-on: linux
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install host packages (the test command needs the Pi types)
+        run: npm install --no-save --no-package-lock typescript@5 @types/node@24 @earendil-works/pi-coding-agent@1.10.0
+      - name: Mutation-check the changed lines
+        run: node scripts/mutation-check.mjs --since origin/${{ github.base_ref }}
+        env:
+          SUBQ_API_KEY: ci-dummy-key-never-used
 
   # earendil-works/pi canary: the same typecheck as `test`, but against the
   # newest Pi release, so a breaking Pi release shows up before the 1.8.0 pin

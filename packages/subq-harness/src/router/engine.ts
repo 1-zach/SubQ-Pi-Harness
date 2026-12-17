@@ -6,7 +6,8 @@
 //                    rank by expected cost per success, take the head.
 //   continuation  -> stay on the model that answered last (prompt cache).
 //   retry         -> classify the failure, cool the model/provider down,
-//                    take the next usable model in the stored ranking.
+//                    take the next usable model in the stored ranking
+//                    (a model's first stall retries that same model).
 //   direct        -> cheapest model that fits (compaction summaries etc.).
 // ---------------------------------------------------------------------------
 
@@ -97,6 +98,8 @@ const FAILURE_MEMORY_MS = 30 * 60_000;
 const MAX_FAILURE_NOTES = 8;
 /** Probability multiplier for a model that failed this task on capability. */
 const CAPABILITY_PENALTY = 0.5;
+/** A model that stalls again within this window is cooled down and failed over; the first stall retries it. */
+const STALL_REPEAT_MS = 10 * 60_000;
 
 export function freshState(): RouterState {
   return { v: 1, chain: [], tried: [], cooldowns: {}, failures: [], contextLimits: {}, snapUsd: 0, decisions: 0 };
@@ -161,18 +164,35 @@ export async function decide(req: EngineRequest, deps: EngineDeps): Promise<Engi
 
   // ---- retry: fail over along the stored ranking -------------------------------
   if (req.reason === "retry" && req.failed) {
-    const failedKey = keyOf(deps.roster, req.failed.provider, req.failed.modelId);
-    const kind = classifyFailure(req.failed.errorMessage);
-    let cooldowns = base.cooldowns;
-    if (kind !== "overflow") cooldowns = applyCooldown(cooldowns, req.failed.provider, req.failed.modelId, kind, now);
+    const failed = req.failed;
+    const failedKey = keyOf(deps.roster, failed.provider, failed.modelId);
+    const kind = classifyFailure(failed.errorMessage);
     const note: FailureNote = {
-      key: failedKey ?? `${req.failed.provider}/${req.failed.modelId}`,
-      provider: req.failed.provider,
-      modelId: req.failed.modelId,
+      key: failedKey ?? `${failed.provider}/${failed.modelId}`,
+      provider: failed.provider,
+      modelId: failed.modelId,
       kind,
-      note: `${failedKey ?? req.failed.modelId} failed with ${kind}: ${(req.failed.errorMessage ?? "").slice(0, 160)}`,
+      note: `${failedKey ?? failed.modelId} failed with ${kind}: ${(failed.errorMessage ?? "").slice(0, 160)}`,
       at: now,
     };
+    // A stall (the watchdog cut a stream that sent only keepalives) is one stuck request, not a
+    // sick model, and the watchdog rewrites the stuck prefix on the retry: the first one retries
+    // the same model at once - no cooldown, not marked tried, the note still kept. A second stall
+    // of that model within STALL_REPEAT_MS cools it down and fails over like any other failure.
+    const sameModel = candidates.find((c) => c.provider === failed.provider && c.modelId === failed.modelId);
+    const firstStall =
+      kind === "stall" && usable(sameModel) && !base.failures.some((f) => f.kind === "stall" && f.key === note.key && now - f.at < STALL_REPEAT_MS);
+    if (firstStall) {
+      return {
+        provider: failed.provider,
+        modelId: failed.modelId,
+        key: failedKey,
+        state: { ...base, failures: [...base.failures, note].slice(-MAX_FAILURE_NOTES), current: failedKey, decisions: base.decisions + 1 },
+        why: `retry: stall on ${note.key}, retrying the same model once`,
+      };
+    }
+    let cooldowns = base.cooldowns;
+    if (kind !== "overflow") cooldowns = applyCooldown(cooldowns, failed.provider, failed.modelId, kind, now);
     const tried = [...new Set([...base.tried, ...(failedKey ? [failedKey] : [])])];
     // Remember where it overflowed: a prompt that size or larger must never be sent to it again.
     const contextLimits =
@@ -191,7 +211,7 @@ export async function decide(req: EngineRequest, deps: EngineDeps): Promise<Engi
       cooldowns,
       now,
       exclude: new Set(tried),
-      minContextWindow: kind === "overflow" ? (req.failed.contextWindow ?? 0) + 1 : undefined,
+      minContextWindow: kind === "overflow" ? (failed.contextWindow ?? 0) + 1 : undefined,
       contextLimits,
     });
     const next = rank.chain[0];
@@ -209,8 +229,8 @@ export async function decide(req: EngineRequest, deps: EngineDeps): Promise<Engi
     }
     // Nothing else can serve: stay on the failed model and let Pi's backoff work.
     return {
-      provider: req.failed.provider,
-      modelId: req.failed.modelId,
+      provider: failed.provider,
+      modelId: failed.modelId,
       key: failedKey,
       state,
       rank,

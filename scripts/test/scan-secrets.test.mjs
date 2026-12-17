@@ -134,6 +134,14 @@ test("entropy: markdown and plain hex hashes are not flagged", (t) => {
   assert.equal(r.code, 0, r.out);
 });
 
+test("entropy: a Go module checksum in go.sum is not flagged", (t) => {
+  const { dir, git } = tempRepo(t);
+  write(dir, "go.sum", "github.com/cenkalti/backoff/v4 v4.1.2 h1:6nKNDpKq1m9wahyOriYgpqUQkLN9Qa3L/LMs8tZoANE=\n");
+  git("add", "go.sum");
+  const r = scan(dir);
+  assert.equal(r.code, 0, r.out);
+});
+
 test("--all: a staged new file is scanned, not just what is in HEAD", (t) => {
   const { dir, git } = tempRepo(t);
   write(dir, "clean.txt", "no secret here\n");
@@ -145,4 +153,43 @@ test("--all: a staged new file is scanned, not just what is in HEAD", (t) => {
   assert.equal(r.code, 1, `a staged secret must fail --all: ${r.out}`);
   assert.match(r.out, /leak\.txt: Anthropic key/);
   assert.doesNotMatch(r.out, /fatal:/, "no git error leaks into the gate output");
+});
+
+// Built at runtime, like ANTHROPIC_KEY, so this file holds no key-shaped literal.
+const MODERN_TOKENS = [
+  ["AWS temporary access key", `ASIA${"Q".repeat(16)}`],
+  ["GitLab token", `glpat-${"x9".repeat(10)}`],
+  ["npm token", `npm_${"a1".repeat(18)}`],
+  ["Hugging Face token", `hf_${"Zx9".repeat(10)}`],
+  ["Stripe live key", `sk_live_${"a1".repeat(10)}`],
+  ["Slack webhook", `https://hooks.slack.com/services/T0000000/B0000000/${"x".repeat(20)}`],
+];
+
+test("staged: the provider prefixes beyond the original set are caught", (t) => {
+  for (const [label, token] of MODERN_TOKENS) {
+    const { dir, git } = tempRepo(t);
+    write(dir, "cfg.txt", `token: ${token}\n`);
+    git("add", "cfg.txt");
+    const r = scan(dir);
+    assert.equal(r.code, 1, `${label}: ${r.out}`);
+    assert.match(r.out, new RegExp(label), r.out);
+  }
+});
+
+test("staged: prefix-shaped prose and short lookalikes are not flagged", (t) => {
+  const { dir, git } = tempRepo(t);
+  write(
+    dir,
+    "notes.md",
+    [
+      "The ASIA prefix marks temporary AWS credentials.",
+      "Run npm install; glpat- is GitLab's prefix and hf_ is Hugging Face's.",
+      "Stripe keys start sk_live_ or rk_live_ in production.",
+      "The webhook base is https://hooks.slack.com/services/",
+      "",
+    ].join("\n"),
+  );
+  git("add", "notes.md");
+  const r = scan(dir);
+  assert.equal(r.code, 0, r.out);
 });

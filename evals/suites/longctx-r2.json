@@ -34,7 +34,8 @@
         "rerank",
         "factconsolidation",
         "phantom",
-        "stale"
+        "stale",
+        "bugsmith"
       ],
       "tokens": [
         128000

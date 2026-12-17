@@ -22,6 +22,7 @@ function tree(t: any) {
   fs.writeFileSync(path.join(dir, "node_modules", "x", "junk.js"), "x");
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ scripts: { test: "node --test", lint: "oxlint", build: "tsc", dev: "watch" } }));
   fs.writeFileSync(path.join(dir, ".pi", "settings.json"), JSON.stringify({ subqHarness: { verify: ["node --test test/"] } }));
+  fs.writeFileSync(path.join(dir, "README.md"), "# demo\n\n[![ci](x)](y)\n\nA tiny demo project.\n\nMore detail.\n");
   return dir;
 }
 
@@ -40,6 +41,10 @@ test("the draft reads the real tree: gate commands, docs and directory sizes", (
   assert.match(draft.content, /`one\/` \(1 file\)/);
   assert.doesNotMatch(draft.content, /node_modules/);
   assert.match(draft.content, /`docs\/a\.md`/);
+  // The README's first prose line says what the project is; badges and
+  // headings are skipped and only that one line is taken.
+  assert.match(draft.content, /A tiny demo project\./);
+  assert.doesNotMatch(draft.content, /More detail|\[!\[ci\]/);
   assert.match(draft.content, /`docs\/b\.md`/);
 });
 
@@ -95,4 +100,15 @@ test("an empty directory gets a minimal draft that admits there is no gate", (t)
   const draft = draftAgentsMd(dir);
   assert.match(draft.content, /No test\/lint\/typecheck command was detected/);
   assert.doesNotMatch(draft.content, /## Where to look/);
+});
+
+test("a README with no prose adds nothing, and a huge line is capped", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "init-readme-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, "README.md"), "# only a heading\n\n```\ncode\n```\n");
+  assert.doesNotMatch(draftAgentsMd(dir).content, /only a heading|```/);
+  fs.writeFileSync(path.join(dir, "README.md"), `# t\n\n${"x".repeat(300)}\n`);
+  const capped = draftAgentsMd(dir).content;
+  assert.match(capped, new RegExp(`${"x".repeat(197)}\\.\\.\\.`));
+  assert.doesNotMatch(capped, new RegExp("x{201}"));
 });

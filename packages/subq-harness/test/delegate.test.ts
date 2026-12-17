@@ -29,6 +29,8 @@ test("the task text is self-contained", () => {
 test("a receipt is found after log lines, and garbage is refused", () => {
   assert.deepEqual(parseWorkerReceipt('log line\n{"status":"completed","worktreePath":"/w"}'), { status: "completed", worktreePath: "/w" });
   assert.equal(parseWorkerReceipt("no json here"), undefined);
+  // The worker pretty-prints, after its log lines.
+  assert.deepEqual(parseWorkerReceipt('log line\n{\n  "status": "completed",\n  "filesChanged": [1]\n}\n'), { status: "completed", filesChanged: [1] });
   assert.equal(parseWorkerReceipt(""), undefined);
   assert.equal(parseWorkerReceipt("[1,2]"), undefined);
 });

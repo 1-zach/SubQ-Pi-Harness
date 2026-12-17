@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { listSpills, recallFromSpills } from "../src/runtime/recall.ts";
+import { listSpills, recallFromFiles, recallFromSpills } from "../src/runtime/recall.ts";
 import { registerRecallTool } from "../src/tools/recall.ts";
 
 function dir(t: any) {
@@ -61,4 +61,14 @@ test("the recall tool returns bounded matches from the agent's spill dir", async
   assert.equal(out.details.matches.length, 1);
   const none = await def.execute("c2", { query: "absent" }, undefined, undefined, {});
   assert.match(none.content[0].text, /no match/);
+});
+
+test("the search also runs over an explicit file list (the router log)", (t) => {
+  const d = dir(t);
+  const log = path.join(d, "subq-router.jsonl");
+  fs.writeFileSync(log, '{"reason":"user","pick":"savant"}\n{"reason":"retry","pick":"glm"}\n');
+  const out = recallFromFiles([log], { query: "retry" });
+  assert.equal(out.matches.length, 1);
+  assert.match(out.matches[0]!.text, /glm/);
+  assert.equal(recallFromFiles([path.join(d, "missing.jsonl")], { query: "x" }).matches.length, 0);
 });

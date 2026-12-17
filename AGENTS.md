@@ -20,7 +20,7 @@ the host packages at the repo root:
 
 The full gate (what CI runs) is:
 
-    node --test --experimental-test-coverage --test-coverage-lines=97 --test-coverage-branches=87 packages/subq-harness/test/*.test.ts
+    node --test --experimental-test-coverage --test-coverage-lines=97 --test-coverage-branches=87 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage-harness.lcov packages/subq-harness/test/*.test.ts && node scripts/coverage-ratchet.mjs coverage-harness.lcov
     node --test install/test/*.test.mjs
     node --test bin/test/*.test.mjs
     node --test pots/test/*.test.mjs
@@ -33,7 +33,10 @@ The full gate (what CI runs) is:
 
 The exact list the agent's `verify` tool runs is `.pi/settings.json`
 (`subqHarness.verify`), and a test fails if a glob or path there matches
-nothing. A Windows leg runs in CI; tests that need PowerShell or Windows file
+nothing. Run that same list locally with `node scripts/gate.mjs` (`--list`,
+`--only <text>`, `--keep-going`); a drift test fails when a test glob in the
+verify list is missing from `.github/workflows/ci.yml`, so CI and local runs
+cannot silently diverge. A Windows leg runs in CI; tests that need PowerShell or Windows file
 semantics skip on Linux.
 
 Strictness is deliberate: both tsconfigs have `strict`,

@@ -15,6 +15,8 @@ const RING = 50;
 export interface Telemetry {
   decisions: Array<Record<string, unknown>>;
   guards: Array<{ tool: string; reason: string; at: number; blocked: boolean }>;
+  /** Streams the stall watchdog cut since the HUD started (counted here: the guard ring forgets). */
+  stalls?: number;
   dispose(): void;
 }
 
@@ -33,6 +35,7 @@ export function createTelemetry(onChange: (event: HarnessEvent) => void): Teleme
     } else if (event.type === "guard") {
       t.guards.push({ tool: event.data.tool, reason: event.data.reason, at: Date.now(), blocked: event.data.blocked !== false });
       if (t.guards.length > RING) t.guards.shift();
+      if (event.data.tool === "stall-watchdog") t.stalls = (t.stalls ?? 0) + 1;
     }
     onChange(event);
   };
@@ -49,8 +52,32 @@ function fmtTokens(n: unknown): string {
   return String(Math.round(v));
 }
 
+interface HudSegment {
+  text: string;
+  /** Lower is more important: the highest number is dropped first when the line is too wide. */
+  priority: number;
+}
+
+/**
+ * Join segments with " · " within `width` columns: drop the least important
+ * segment (the later one on a tie) until it fits, then cut with an ellipsis.
+ * Without a width (tests, a non-TTY) nothing is dropped or cut.
+ */
+export function fitLine(segments: HudSegment[], width?: number): string {
+  const join = (list: HudSegment[]) => list.map((s) => s.text).join(" · ");
+  if (!width || width <= 0) return join(segments);
+  const kept = [...segments];
+  while (kept.length > 1 && join(kept).length > width) {
+    let worst = 0;
+    for (let i = 1; i < kept.length; i++) if ((kept[i]?.priority ?? 0) >= (kept[worst]?.priority ?? 0)) worst = i;
+    kept.splice(worst, 1);
+  }
+  const line = join(kept);
+  return line.length > width ? `${line.slice(0, Math.max(0, width - 1))}…` : line;
+}
+
 /** HUD lines: plain text only, rebuilt on transitions (never on a timer). */
-export function hudLines(t: Telemetry, opts: { budgetLabel: string; turnsLabel: string; thinking?: string; contextWindow?: number }): string[] {
+export function hudLines(t: Telemetry, opts: { budgetLabel: string; turnsLabel: string; thinking?: string; contextWindow?: number; width?: number }): string[] {
   const ps = processState();
   const mode = modeNow(Date.now());
   // An active session mode (/mode, a preset with an end date) IS the effective
@@ -79,10 +106,35 @@ export function hudLines(t: Telemetry, opts: { budgetLabel: string; turnsLabel: 
   const used = Number(ps.lastPromptTokens ?? last?.contextTokens);
   const pct = opts.contextWindow && Number.isFinite(used) && used > 0 ? (used / opts.contextWindow) * 100 : undefined;
   const headroom = pct === undefined ? "" : ` (${pct.toFixed(1)}%${pct >= 80 ? " - compact soon" : ""})`;
+  const width = opts.width;
   return [
-    `${modeLabel}${preset ? ` +${preset}` : ""}${ps.lock ? " · LOCKED" : ""} · model ${last?.pick ?? "-"}${opts.thinking ? ` (${opts.thinking})` : ""}${ps.tier3 ? ` · tier3 ${ps.tier3}` : ""}`,
-    `context ${fmtTokens(used)}${headroom} · routing ${last?.source ?? "-"}${head ? ` p=${head.p}` : ""} · ${coolingLabel} · fails ${fails}`,
-    `spend $${l.total().toFixed(3)} of ${opts.budgetLabel} · turns ${l.turns}/${opts.turnsLabel} · guard blocks ${blocked}`,
+    fitLine(
+      [
+        { text: `${modeLabel}${preset ? ` +${preset}` : ""}`, priority: 0 },
+        ...(ps.lock ? [{ text: "LOCKED", priority: 2 }] : []),
+        { text: `model ${last?.pick ?? "-"}${opts.thinking ? ` (${opts.thinking})` : ""}`, priority: 1 },
+        ...(ps.tier3 ? [{ text: `tier3 ${ps.tier3}`, priority: 3 }] : []),
+      ],
+      width,
+    ),
+    fitLine(
+      [
+        { text: `context ${fmtTokens(used)}${headroom}`, priority: 0 },
+        { text: `routing ${last?.source ?? "-"}${head ? ` p=${head.p}` : ""}`, priority: 1 },
+        { text: coolingLabel, priority: 3 },
+        { text: `fails ${fails}`, priority: 2 },
+      ],
+      width,
+    ),
+    fitLine(
+      [
+        { text: `spend $${l.total().toFixed(3)} of ${opts.budgetLabel}`, priority: 0 },
+        { text: `turns ${l.turns}/${opts.turnsLabel}`, priority: 0 },
+        { text: `guard blocks ${blocked}`, priority: 2 },
+        ...(t.stalls ? [{ text: `stalls ${t.stalls}`, priority: 3 }] : []),
+      ],
+      width,
+    ),
   ];
 }
 
@@ -112,7 +164,7 @@ export function panelSnapshot(
     preset: ps.sessionPreset ?? ps.savedPreset ?? null,
     presets: PRESETS.map((p) => ({ name: p.name, description: p.description })),
     tier3: ps.tier3 ?? null,
-    tier3Choices: TIER3_CHOICES.filter((c) => c.key !== "ergo"),
+    tier3Choices: TIER3_CHOICES.filter((c) => !c.unavailable),
     lock: ps.lock,
     ledger: {
       total: l.total(),
@@ -127,7 +179,9 @@ export function panelSnapshot(
     router: {
       pick: last?.pick ?? null,
       why: last?.why ?? null,
-      contextTokens: last?.contextTokens ?? null,
+      // Same source as the HUD: the provider's billed prompt size wins over the
+      // router's estimate, or the panel and the HUD disagree on one number.
+      contextTokens: ps.lastPromptTokens ?? last?.contextTokens ?? null,
       floor: opts.floor ?? null,
       cooldowns: Object.entries(ps.health)
         .filter(([, v]) => v.until > Date.now())

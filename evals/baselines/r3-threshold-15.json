@@ -21,6 +21,27 @@
         }
       },
       "effectiveContextTokens": 4194304
+    },
+    "subq/subq-savant-1.4": {
+      "passRate": 1,
+      "scored": 2,
+      "passed": 2,
+      "costUsd": 0.023688,
+      "costPerPass": 0.011844,
+      "cases": {
+        "r2-compact-3.5M-d50-repo-s5150r0-at15": {
+          "n": 1,
+          "passRate": 1
+        },
+        "r2-horizon-3.5M-d50-repo-s5150r0-at15": {
+          "n": 1,
+          "passRate": 1
+        }
+      },
+      "effectiveContextTokens": 4194304
     }
-  }
+  },
+  "notes": [
+    "subq/subq-savant-1.4 added 2026-12-16 from a small free-access run (2 cases at 3.5M)"
+  ]
 }

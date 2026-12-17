@@ -9,7 +9,7 @@ import { test } from "node:test";
 
 import { applyModeArgs } from "../src/commands.ts";
 import { processState, resetProcessStateForTests } from "../src/runtime/process-state.ts";
-import { startPanel } from "../src/ui/web-panel.ts";
+import { PANEL_HTML, startPanel } from "../src/ui/web-panel.ts";
 
 test("the panel applies the mode it shows, and rejects a bad token", async (t) => {
   resetProcessStateForTests();
@@ -59,4 +59,13 @@ test("the panel applies the mode it shows, and rejects a bad token", async (t) =
   } finally {
     await panel.close();
   }
+});
+
+// A phone is 320-390px wide and model ids, reasons and paths are long
+// unbroken strings: the panel must fit the viewport and wrap those tokens.
+test("the panel fits a narrow viewport and wraps long strings", () => {
+  assert.match(PANEL_HTML, /body\{[^}]*overflow-wrap:anywhere/);
+  assert.match(PANEL_HTML, /minmax\(min\(320px,100%\),1fr\)/);
+  assert.match(PANEL_HTML, /\.kv>div\{min-width:0\}/);
+  assert.match(PANEL_HTML, /header span\{min-width:0\}/);
 });

@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 
 import { main, parseParams, parseVariants, withVariants } from "../../bin/pi-eval.mjs";
 import { materializeRepo, workerExecutor } from "../lib/executors.mjs";
-import { grade, oracleAnswer, sampleFromSchema, validateJsonSchema } from "../lib/graders.mjs";
+import { grade, oracleAnswer, sampleFromSchema, similarityRatio, validateJsonSchema } from "../lib/graders.mjs";
 import { expandLongCtx, LOG_TOOL_SOURCE } from "../lib/longctx.mjs";
 import { modelAvailability, splitModel, splitVariant } from "../lib/models.mjs";
 import { compareModels, selectModel, summarize, variantComparisons } from "../lib/report.mjs";
@@ -62,6 +62,9 @@ test("--variant parsing: name=<pi-arg>,..., worker-owned flags and bad names ref
   assert.throws(() => parseVariants(["x=-e,a", "x=-e,b"]), /twice/);
   assert.deepEqual(withVariants(["a/m", "b/n"], { v: ["-e", "x"] }), ["a/m", "b/n", "a/m+v", "b/n+v"]);
   assert.deepEqual(withVariants(["a/m"], {}), ["a/m"]);
+  // --variants-only: only the variant arms, so both sides of an A/B carry their own Pi args.
+  assert.deepEqual(withVariants(["a/m", "b/n"], { v: ["-e", "x"], w: ["-ne"] }, { variantsOnly: true }), ["a/m+v", "b/n+v", "a/m+w", "b/n+w"]);
+  assert.throws(() => withVariants(["a/m"], {}, { variantsOnly: true }), /--variants-only needs at least one --variant/);
   assert.deepEqual(parseParams(["lang=python", "empty="]), { lang: "python", empty: "" });
   assert.throws(() => parseParams(["1x=y"]), /key=value/);
 });
@@ -90,6 +93,7 @@ test("the worker executor runs a variant as its base model plus --pi-arg, throug
   const argv = fs.readFileSync(piLog, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).find((e) => e.kind === "argv").argv;
   assert.equal(argv[argv.indexOf("--model") + 1], "subq/subq-savant-1.4", "the variant suffix never reaches pi");
   assert.deepEqual(argv.slice(-2), ["-e", "npm:context-mode@2.2.14"]);
+  assert.ok(argv.includes("--approve"), "case repos are trusted, so a case's .pi/settings.json applies");
   const envLine = fs.readFileSync(piLog, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).find((e) => e.kind === "env");
   assert.equal(envLine.mark, "cm", "the variant's env reaches the worker's child");
   ex.cleanup(r);
@@ -112,8 +116,8 @@ test("CLI: run --variant records variants, reports A/B, and compare --a/--b gate
   const same = await cli(["compare", path.join(dir, "r1"), "--a", "oracle/oracle", "--b", "oracle/oracle+cm"]);
   assert.equal(same.code, 0);
   assert.match(same.out, /^gate: PASS/);
-  assert.match(same.out, /A oracle\/oracle: 100\.0% of 6 scored/);
-  assert.match(same.out, /B oracle\/oracle\+cm: 100\.0% of 6 scored/);
+  assert.match(same.out, /A oracle\/oracle: 100\.0% of 8 scored/);
+  assert.match(same.out, /B oracle\/oracle\+cm: 100\.0% of 8 scored/);
 
   // a variant that breaks every case: noop results relabelled as the variant
   assert.equal((await cli(["run", smoke, "--executor", "noop", "--out", dir, "--run-id", "r2"])).code, 0);
@@ -368,4 +372,34 @@ test("a seed override keeps case ids unique across generators", () => {
   const ids = suite.cases.map((c) => c.id);
   assert.equal(new Set(ids).size, ids.length);
   assert.ok(ids.length > 10);
+});
+
+test("set grader: a list answer in any common shape is the same set", async () => {
+  const spec = { type: "set", expected: ["alpha", "beta"] };
+  assert.equal((await grade(spec, { answer: "- alpha\n- beta\n" })).pass, true, "bullets");
+  assert.equal((await grade(spec, { answer: "1. alpha; 2. beta." })).pass, true, "numbered, semicolon, trailing period");
+  assert.equal((await grade(spec, { answer: "alpha and beta" })).pass, true, "and");
+  assert.equal((await grade(spec, { answer: "Beta, ALPHA" })).pass, true, "case and order");
+  const extra = await grade(spec, { answer: "alpha, gamma" });
+  assert.equal(extra.pass, false, "a wrong item is still an extra");
+  assert.match(extra.detail, /recall 1\/2, extra 1/);
+});
+
+test("similarity ratio: symmetric, bounded, identity 1, and blind past the cap", () => {
+  let seed = 7;
+  const next = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  const alphabet = "abcdefgh \n-_,.";
+  const word = () => Array.from({ length: 1 + Math.floor(next() * 12) }, () => alphabet[Math.floor(next() * alphabet.length)]).join("");
+  for (let i = 0; i < 300; i++) {
+    const a = word();
+    const b = word();
+    const ab = similarityRatio(a, b);
+    assert.equal(ab, similarityRatio(b, a), `asymmetric for ${JSON.stringify([a, b])}`);
+    assert.ok(ab >= 0 && ab <= 1, `out of range: ${ab}`);
+    assert.equal(similarityRatio(a, a), 1, "identity");
+    assert.equal(similarityRatio(a, a + "zzzz"), 1 - 4 / (a.length + 4), "an edit costs exactly its share");
+  }
+  // Documented limit: both sides are cut to the cap, so a wrong tail is not seen.
+  const head = "x".repeat(4_000);
+  assert.equal(similarityRatio(head, head + "completely wrong tail"), 1, "the cap hides the tail");
 });

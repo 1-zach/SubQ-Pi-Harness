@@ -2,7 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import * as path from "node:path";
 import { Type } from "typebox";
 
-import { recallFromSpills } from "../runtime/recall.ts";
+import { listSpills, recallFromFiles } from "../runtime/recall.ts";
 
 /** `recall`: search the full text of old tool results that context editing cleared. */
 export function registerRecallTool(pi: ExtensionAPI, agentDir: string): void {
@@ -15,13 +15,18 @@ export function registerRecallTool(pi: ExtensionAPI, agentDir: string): void {
       query: Type.String({ description: "Text to find (literal, or a regular expression when regex is true)." }),
       regex: Type.Optional(Type.Boolean({ description: "Treat query as a regular expression (case-insensitive)." })),
       handle: Type.Optional(Type.String({ description: "Only this spill file, e.g. the name in a cleared-result marker." })),
+      source: Type.Optional(Type.String({ description: "spills (default), router (the router decision log) or all." })),
       maxMatches: Type.Optional(Type.Number({ description: "Cap on returned matches (default 20, max 200)." })),
     }),
     async execute(_toolCallId, params) {
-      const result = recallFromSpills(path.join(agentDir, "state", "tool-results"), {
+      const spillDir = path.join(agentDir, "state", "tool-results");
+      const routerLog = path.join(agentDir, "state", "subq-router.jsonl");
+      const source = String(params.source ?? "spills");
+      const files = source === "router" ? [routerLog] : source === "all" ? [...listSpills(spillDir), routerLog] : listSpills(spillDir);
+      const wanted = params.handle ? files.filter((f) => path.basename(f) === path.basename(String(params.handle))) : files;
+      const result = recallFromFiles(wanted, {
         query: params.query,
         regex: params.regex,
-        handle: params.handle,
         maxMatches: params.maxMatches,
       });
       const text = result.matches.length

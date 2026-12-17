@@ -22,4 +22,4 @@ Generated from `packages/subq-harness/src/router/presets.ts` by
 | `glm` | GLM-5.3 (DeepInfra) |
 | `opus55` | Claude Opus 5.5 (Anthropic) |
 | `fable52` | Claude Fable 5.2 (Anthropic) |
-| `ergo` | Amazon Ergo 1.0 (Bedrock; not configured) |
+| `ergo` | Amazon Ergo 1.0 (Bedrock) |

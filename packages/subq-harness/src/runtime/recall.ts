@@ -53,6 +53,12 @@ export function listSpills(dir: string): string[] {
  * that directory. Every bound is explicit in the result's `truncated` flag.
  */
 export function recallFromSpills(dir: string, options: RecallOptions): RecallResult {
+  const files = options.handle ? listSpills(dir).filter((f) => path.basename(f) === path.basename(options.handle!)) : listSpills(dir);
+  return recallFromFiles(files, options);
+}
+
+/** The same bounded search over an explicit file list (spills, the router log, ...). */
+export function recallFromFiles(files: readonly string[], options: RecallOptions): RecallResult {
   const maxFiles = clamp(options.maxFiles ?? 50, 1, 500, 50);
   const maxMatches = clamp(options.maxMatches ?? 20, 1, 200, 20);
   const maxLineChars = clamp(options.maxLineChars ?? 300, 40, 2_000, 300);
@@ -66,7 +72,6 @@ export function recallFromSpills(dir: string, options: RecallOptions): RecallRes
     const needle = query.toLowerCase();
     test = (line) => line.toLowerCase().includes(needle);
   }
-  const files = options.handle ? listSpills(dir).filter((f) => path.basename(f) === path.basename(options.handle!)) : listSpills(dir);
   const result: RecallResult = { matches: [], filesScanned: 0, filesMatched: 0, truncated: false };
   for (const file of files) {
     if (result.filesScanned >= maxFiles) {

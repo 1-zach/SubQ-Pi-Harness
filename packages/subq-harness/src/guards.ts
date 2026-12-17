@@ -1,9 +1,11 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { realPath } from "./runtime/real-path.ts";
 
 // ---------------------------------------------------------------------------
 // Guard logic for the orchestrator write-lock and loop breakers.
-// Only node:fs/path, so it can be unit tested outside Pi.
+// Only node built-ins (fs, os, path), so it can be unit tested outside Pi.
 // ---------------------------------------------------------------------------
 
 export const WORKSPACE_DIR = "_workspace";
@@ -231,12 +233,17 @@ export function extractPathArgs(input: Record<string, unknown>): string[] {
 const MAX_COMMAND_FAILURES = 3;
 const MAX_EDITS_PER_FILE = 12;
 
-/** Blocks a command after it has failed the same way three times. */
 /** A retry with different spacing is the same command. */
 function commandKey(command: string): string {
   return command.trim().replace(/\s+/g, " ");
 }
 
+/**
+ * Blocks a command after it has failed three times in a row. A blocked
+ * command never runs again, so it cannot record the success that would clear
+ * it: the caller resets the counts when a new prompt starts, or a long
+ * `--continue` session would keep it blocked in every later task.
+ */
 export class CommandLoopGuard {
   private failures = new Map<string, number>();
 
@@ -260,9 +267,20 @@ export class CommandLoopGuard {
   failureCount(command: string): number {
     return this.failures.get(commandKey(command)) ?? 0;
   }
+
+  /** Forget every command's failures (a new task). */
+  reset(): void {
+    this.failures.clear();
+  }
 }
 
-/** Blocks endless edit churn on one file. */
+/**
+ * Blocks endless edit churn on one file: 12 counted edits of it within one
+ * task. The counts are per task, not per process: the caller resets them when
+ * a new prompt starts and when the work converged (a test command or `verify`
+ * passed). A long `--continue` session otherwise piled ordinary work up past
+ * the limit - 22 blocked edits of a notes file in 24 h on 11 boxes.
+ */
 export class EditChurnGuard {
   private edits = new Map<string, number>();
 
@@ -285,6 +303,69 @@ export class EditChurnGuard {
   editCount(filePath: string): number {
     return this.edits.get(filePath) ?? 0;
   }
+
+  /**
+   * Forget every file's count. All files, not only the one a test covered:
+   * which files a passing run vouches for is not knowable from the command,
+   * and a new prompt is a new task for every file.
+   */
+  reset(): void {
+    this.edits.clear();
+  }
+}
+
+/** A write's or an edit's text with CRLF read as LF (Pi's edit tool matches that way). */
+const lf = (text: string) => text.replace(/\r\n/g, "\n");
+
+/** Files past this size are not read to check for an append; such a write counts. */
+const APPEND_READ_CAP = 4 * 1024 * 1024;
+
+/**
+ * Every replacement of an `edit` keeps its (non-empty) oldText whole at the
+ * start or the end of a longer newText: text was only inserted around an
+ * anchor, nothing was removed. A legacy top-level oldText/newText pair is
+ * read as one more replacement, as Pi folds it into `edits`.
+ */
+function isAdditiveEdit(input: Record<string, unknown>): boolean {
+  const edits: unknown[] = Array.isArray(input.edits) ? [...input.edits] : [];
+  if (input.oldText !== undefined) edits.push({ oldText: input.oldText, newText: input.newText });
+  return edits.length > 0 && edits.every((edit) => {
+    const { oldText, newText } = (edit ?? {}) as { oldText?: unknown; newText?: unknown };
+    if (typeof oldText !== "string" || typeof newText !== "string" || oldText === "") return false;
+    const anchor = lf(oldText);
+    const after = lf(newText);
+    return after.length > anchor.length && (after.startsWith(anchor) || after.endsWith(anchor));
+  });
+}
+
+/**
+ * A `write` whose content starts with the file's current (non-empty) content
+ * only appends. A missing file (creating one), a non-file, a file past the
+ * read cap or one that cannot be read is not an append.
+ */
+function isAppendWrite(file: string, content: unknown): boolean {
+  if (typeof content !== "string") return false;
+  let current: string;
+  try {
+    const stat = fs.statSync(file);
+    if (!stat.isFile() || stat.size > APPEND_READ_CAP) return false;
+    current = lf(fs.readFileSync(file, "utf8"));
+  } catch {
+    return false;
+  }
+  const next = lf(content);
+  return current !== "" && next.length > current.length && next.startsWith(current);
+}
+
+/**
+ * Does a `write` or `edit` call (`tool` is one of the two) only add text? Such
+ * a call is not churn: appending to a notes or log file every task is ordinary
+ * work. A `write` path resolves as Pi resolves it, with a leading `~` as the
+ * home directory.
+ */
+export function isAdditiveChange(tool: string, input: Record<string, unknown>, cwd: string, home = os.homedir()): boolean {
+  if (tool === "edit") return isAdditiveEdit(input);
+  return isAppendWrite(path.resolve(cwd, String(input.path ?? "").replace(/^~(?=\/|$)/, () => home)), input.content);
 }
 
 export interface EditDecision {
@@ -296,12 +377,14 @@ export interface EditDecision {
 /**
  * Decide one write/edit tool call: churn first, then the orchestrator lock.
  * The edit is recorded only when it is allowed to run, so a write-lock block
- * never counts toward churn or penalises the model's routing score.
+ * never counts toward churn or penalises the model's routing score, and only
+ * when it is not `additive` (see isAdditiveChange). A tripped breaker still
+ * blocks an additive call: the model was told to stop and verify.
  */
 export function decideEdit(
   guard: EditChurnGuard,
   target: string,
-  opts: { locked: boolean; cwd: string; tool?: string; lockLabel?: string },
+  opts: { locked: boolean; cwd: string; tool?: string; lockLabel?: string; additive?: boolean },
 ): EditDecision {
   const churn = guard.check(target);
   if (churn.block) return { block: churn.reason, churnBlocked: true };
@@ -310,6 +393,6 @@ export function decideEdit(
       block: `${opts.lockLabel ?? "ORCHESTRATOR WRITE-LOCK"}: Direct ${opts.tool ?? "edit"} on '${target}' is blocked. Write task specs to '_workspace/tasks/' and delegate edits to a coder subagent.`,
     };
   }
-  guard.record(target);
+  if (!opts.additive) guard.record(target);
   return {};
 }

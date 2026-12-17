@@ -21,6 +21,9 @@ test("a delegation runs the real worker and applies its diff", async (t) => {
   git(repo, "init", "-q");
   git(repo, "config", "user.email", "t@example.invalid");
   git(repo, "config", "user.name", "test");
+  // Windows git defaults to core.autocrlf=true: the applied diff would come back
+  // as CRLF and the assertion below would test the platform, not the delegation.
+  git(repo, "config", "core.autocrlf", "false");
   fs.writeFileSync(path.join(repo, "a.txt"), "before\n");
   git(repo, "add", "-A");
   git(repo, "commit", "-qm", "base");
@@ -54,6 +57,7 @@ test("a delegation whose acceptance fails is reverted, never left applied", asyn
   git(repo, "init", "-q");
   git(repo, "config", "user.email", "t@example.invalid");
   git(repo, "config", "user.name", "test");
+  git(repo, "config", "core.autocrlf", "false");
   fs.writeFileSync(path.join(repo, "a.txt"), "before\n");
   git(repo, "add", "-A");
   git(repo, "commit", "-qm", "base");

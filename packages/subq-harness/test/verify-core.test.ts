@@ -72,7 +72,10 @@ test("runStep reports the exit code and the output tail", async (t) => {
 test("a multibyte character split across stdout chunks is not corrupted", async (t) => {
   const d = dir(t);
   const script = 'const fs=require("fs"),b1=Buffer.from([0xe2,0x82]),b2=Buffer.from([0xac]);fs.writeSync(1,b1);Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,100);fs.writeSync(1,b2);';
-  const step = await runStep(`"${process.execPath}" -e '${script}'`, d);
+  // A file, not -e: the command runs through the platform shell, and cmd.exe
+  // does not treat single quotes as quoting.
+  fs.writeFileSync(path.join(d, "multibyte.cjs"), script);
+  const step = await runStep(`"${process.execPath}" multibyte.cjs`, d);
   assert.match(step.outputTail, /€/);
   assert.doesNotMatch(step.outputTail, /\uFFFD/);
 });

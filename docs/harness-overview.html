@@ -299,7 +299,7 @@ const controls=[
  ["Failover","Rate limits, overloads, 5xx and network errors move to the next ranked model; Retry-After sets an exact cooldown; quota and auth errors cool a model for an hour at the next turn."],
  ["Risk gate","Catastrophic commands are always blocked. Risky ones (force push, recursive delete, remote scripts, secrets, publish) get a Snap score; 1.8 or more needs your confirmation, and headless runs block."],
  ["Budget ledger","Main turns, every subagent, the advisor, delegate briefs, Snap and cache pings count once against the session cap. At the cap, tools stop, routing stops and running subagents are stopped."],
- ["Capability signals","Repeated failing commands, file churn, two failed verify runs or a gate escalation lower that model's score for the next ranking."],
+ ["Capability signals","Repeated failing commands, file churn, two failed verify runs or a gate escalation lower that model's score for the next ranking. Churn is 12 edits of one file in one task: appends and pure insertions do not count, and a new prompt, a passing test command or a passing verify starts the count over."],
  ["Savant at scale","Prompts of 500K+ tokens take a cross-process lease (4.5M cap) and get up to four 10-minute cache-warm pings."],
  ["Subagents","Children run the same guards against the shared ledger and mode; the orchestrator lock never blocks a coder subagent."],
  ["Sandbox (opt-in)","With subqHarness.sandbox or SUBQ_SANDBOX set, bash and the file tools run under bubblewrap: the tree read-only, the working directory and temp dir writable (plus any sandboxWritable paths), network kept unless asked otherwise. Off by default, and the verify tool runs under it too."]];

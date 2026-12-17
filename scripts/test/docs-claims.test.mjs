@@ -143,7 +143,13 @@ test("every committed eval baseline is a run summary", () => {
 });
 
 test("every eval suite has a baseline, and every baseline a suite", () => {
-  const suites = fs.readdirSync(path.join(repo, "evals/suites")).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, "")).sort();
+  // A judge-graded suite is reported apart and never gates: it has no baseline.
+  const suites = fs
+    .readdirSync(path.join(repo, "evals/suites"))
+    .filter((f) => f.endsWith(".json"))
+    .map((f) => f.replace(/\.json$/, ""))
+    .filter((name) => !JSON.parse(fs.readFileSync(path.join(repo, "evals/suites", `${name}.json`), "utf8")).judgeOnly)
+    .sort();
   const baselines = fs.readdirSync(path.join(repo, "evals/baselines")).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, "")).sort();
   assert.ok(suites.length >= 3, `only ${suites.length} suites`);
   assert.deepEqual(baselines, suites);

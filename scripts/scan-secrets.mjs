@@ -12,6 +12,14 @@ const PATTERNS = [
   ["Slack token", /\bxox[abprs]-[A-Za-z0-9-]{10,}/],
   ["Google API key", /\bAIza[0-9A-Za-z_-]{20,}/],
   ["AWS access key", /\bAKIA[0-9A-Z]{16}\b/],
+  // Temporary/STS credentials (ASIA, ABIA, ACCA) are the ones that leak from CI.
+  ["AWS temporary access key", /\b(?:ASIA|ABIA|ACCA)[0-9A-Z]{16}\b/],
+  ["GitLab token", /\bglpat-[A-Za-z0-9_-]{20,}/],
+  ["npm token", /\bnpm_[A-Za-z0-9]{36}\b/],
+  ["Hugging Face token", /\bhf_[A-Za-z0-9]{30,}/],
+  ["Stripe live key", /\b(?:sk|rk)_live_[A-Za-z0-9]{20,}/],
+  // A webhook URL has no long mixed-case run, so the entropy check cannot see it.
+  ["Slack webhook", /hooks\.slack\.com\/services\/[A-Z0-9]{8,}\/[A-Z0-9]{8,}\/[A-Za-z0-9]{20,}/],
   ["Private key", /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
   ["Literal apiKey", /"apiKey"\s*:\s*"(?!\$|!|\{\{)[A-Za-z0-9_\-.]{24,}"/],
   ["Literal auth key", /"key"\s*:\s*"[A-Za-z0-9_\-.]{32,}"/],
@@ -37,6 +45,8 @@ function entropyHit(line) {
   for (const m of line.matchAll(/[A-Za-z0-9+/_=-]{24,}/g)) {
     const token = m[0];
     if (token.length < ENTROPY_LEN) continue;
+    // go.sum entries are "h1:<base64 sha256>" module checksums: hashes, not secrets.
+    if (line.slice(Math.max(0, m.index - 3), m.index) === "h1:") continue;
     if (!/[0-9]/.test(token) || !/[a-z]/.test(token) || !/[A-Z]/.test(token)) continue;
     if (shannonEntropy(token) >= ENTROPY_MIN) return token;
   }
@@ -57,8 +67,10 @@ const scan = (where, text) => {
     if (token) findings.push(`${where}: high-entropy string (${token.slice(0, 6)}…, ${shannonEntropy(token).toFixed(2)} bits/char)`);
   }
 };
-// Test fixtures that intentionally contain fake key-shaped strings.
-const ALLOW = new Set(["install/test/merge-config.test.mjs", "scripts/scan-secrets.mjs", "scripts/test/scan-secrets.test.mjs"]);
+// Test fixtures and datasets that intentionally contain key-shaped or random-looking
+// strings: the scanner's own tests, and LoCoBench's verbatim OSS code (a go.sum
+// h1: base64 module checksum is 4.97 bits/char and is not a credential).
+const ALLOW = new Set(["install/test/merge-config.test.mjs", "scripts/scan-secrets.mjs", "scripts/test/scan-secrets.test.mjs", "evals/fixtures/datasets/locobench-small.json"]);
 
 if (mode === "history") {
   for (const f of git("log", "--all", "--name-only", "--format=").split("\n").filter(Boolean)) if (FORBIDDEN_FILES.test(f)) findings.push(`${f}: forbidden file in history`);

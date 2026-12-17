@@ -34,7 +34,7 @@ function tempDir(t) {
   return dir;
 }
 
-function setup(t, { runAgent, idleMs = 10_000, maxAttempts = 2, maxRestarts = 3 } = {}) {
+function setup(t, { runAgent, idleMs = 10_000, maxAttempts = 2, maxRestarts = 3, killGraceMs = 25, killForceMs = 25 } = {}) {
   const dir = tempDir(t);
   const queueDir = path.join(dir, "queue");
   fs.mkdirSync(queueDir);
@@ -48,6 +48,10 @@ function setup(t, { runAgent, idleMs = 10_000, maxAttempts = 2, maxRestarts = 3 
     idleMs,
     maxAttempts,
     maxRestarts,
+    // The wedge tests care about the decision, not the wall time: the waits
+    // after a kill are covered by the explicit-grace tests below.
+    killGraceMs,
+    killForceMs,
     runAgent,
     sleep: async (ms) => sleeps.push(ms),
   });
@@ -676,6 +680,7 @@ test("a wedged agent is escalated to SIGKILL before the loop moves on", async (t
     queueDir: dir,
     idleMs: 10,
     killGraceMs: 30,
+    killForceMs: 30,
     runAgent: () => ({ promise: stuck, kill: () => events.push("term"), forceKill: () => events.push("kill") }),
   });
   const started = Date.now();

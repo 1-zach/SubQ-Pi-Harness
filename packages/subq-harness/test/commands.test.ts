@@ -124,6 +124,43 @@ test("/tier3 applies a choice and /router-ui reports an unstarted panel", { skip
   assert.equal(notes.at(-1)!.level, "error");
 });
 
+test("the /tier3 picker offers only configured targets", { skip }, async (t) => {
+  const { rt, commands, ps } = setup(t);
+  mod!.registerCommands(rt);
+  let offered: string[] = [];
+  const ctx = {
+    cwd: "/repo",
+    hasUI: true,
+    mode: "tui",
+    ui: {
+      notify: () => {},
+      select: async (_title: string, options: string[]) => {
+        offered = options;
+        return undefined;
+      },
+    },
+  };
+  await commands.get("tier3").handler("", ctx);
+  assert.ok(offered.some((o) => o.startsWith("kimi:")), "a configured target is offered");
+  assert.ok(offered.some((o) => o.startsWith("auto:")), "auto is offered");
+  assert.ok(!offered.some((o) => o.startsWith("ergo:")), "an unconfigured target is not offered");
+  assert.ok(offered[0]!.startsWith("auto:"), "with no target set, Enter keeps auto");
+  ps.tier3 = "glm";
+  await commands.get("tier3").handler("", ctx);
+  assert.ok(offered[0]!.startsWith("glm:"), "the active target is first, so Enter keeps it");
+});
+
+test("a mode date that already passed is refused instead of silently ignored", { skip }, async (t) => {
+  const { rt, commands } = setup(t);
+  mod!.registerCommands(rt);
+  const past = mod!.applyModeArgs(rt, "providers subq --until 2020-01-01");
+  assert.equal(past.ok, false);
+  assert.match(past.message, /in the past/);
+  // The picker path goes through applyModeChange, which must refuse too.
+  await commands.get("harness-mode").handler("", scriptedCtx(["providers…: allow only these", "subq", "Save until a date…", "2020-01-01"]).ctx);
+  assert.equal(processState().savedMode, undefined, "an expired date is not saved");
+});
+
 test("a preset rejects an expiry or an unknown option instead of dropping it", { skip }, (t) => {
   const { rt } = setup(t);
   const ok = mod!.applyModeArgs(rt, "fast_direct --save");
@@ -247,6 +284,40 @@ test("/budget sets, clears and validates the cap, and --save persists it", { ski
   assert.equal(JSON.parse(fs.readFileSync(settingsFile, "utf8")).subqHarness.budgetUsd, 7);
 });
 
+test("/budget completions never extend a number or the empty argument on Enter", { skip }, async (t) => {
+  const { rt, commands } = setup(t);
+  mod!.registerCommands(rt);
+  const complete = commands.get("budget").getArgumentCompletions!;
+  // The TUI accepts the highlighted completion on Enter: a menu for "1" would
+  // turn /budget 1 into /budget 10 before the user ever submits.
+  assert.equal(complete("1"), null);
+  assert.equal(complete(""), null);
+  assert.deepEqual(complete("o")?.map((i: { value: string }) => i.value), ["off"]);
+  assert.deepEqual(complete("7 --s")?.map((i: { value: string }) => i.value), ["7 --save"]);
+});
+
+test("no command's completions swallow the Enter that submits", { skip }, async (t) => {
+  const { rt, commands } = setup(t);
+  mod!.registerCommands(rt);
+  for (const [name, def] of commands) {
+    if (!def.getArgumentCompletions) continue;
+    assert.equal(def.getArgumentCompletions(""), null, `${name}: an empty argument must not insert an option`);
+  }
+  // An exactly typed option is already complete: the host would accept it on Enter
+  // instead of submitting (the /router-ui start and /plan on double-Enter bug).
+  const exact: [string, string][] = [
+    ["plan", "on"], ["plan", "off"], ["budget", "off"], ["budget", "--save"],
+    ["mode", "auto"], ["mode", "subq-only"], ["harness-mode", "providers"],
+    ["router-ui", "start"], ["router-ui", "stop"], ["router-ui", "status"],
+  ];
+  for (const [name, arg] of exact) assert.equal(commands.get(name).getArgumentCompletions(arg), null, `${name} ${arg}`);
+  // A typed number is complete too: /budget 1 must never be extended to 10.
+  assert.equal(commands.get("budget").getArgumentCompletions("1"), null);
+  // A partial word still completes.
+  assert.deepEqual(commands.get("plan").getArgumentCompletions("o").map((i: { value: string }) => i.value), ["on", "off"]);
+  assert.deepEqual(commands.get("router-ui").getArgumentCompletions("sta").map((i: { value: string }) => i.value), ["start", "status"]);
+});
+
 test("/harness-status and /orchestrator reflect the live state", { skip }, async (t) => {
   const { rt, commands, ps } = setup(t);
   mod!.registerCommands(rt);
@@ -258,6 +329,14 @@ test("/harness-status and /orchestrator reflect the live state", { skip }, async
 
   await commands.get("orchestrator").handler("on", ctx);
   assert.equal(ps.lock, true);
+  await commands.get("orchestrator").handler("off", ctx);
+  assert.equal(ps.lock, false);
+  // A bare call toggles, a typo is refused instead of toggling the lock.
+  await commands.get("orchestrator").handler("", ctx);
+  assert.equal(ps.lock, true);
+  await commands.get("orchestrator").handler("bogus", ctx);
+  assert.equal(ps.lock, true);
+  assert.equal(notices.at(-1)![0], "Usage: /orchestrator [on | off]");
   await commands.get("orchestrator").handler("off", ctx);
   assert.equal(ps.lock, false);
 });
@@ -391,6 +470,12 @@ test("the panel's HTTP API serves state, applies mode/tier3 and rejects a bad to
   assert.match(received, /event: ledger/);
 });
 
+/** A local date a week out, so the --until tests do not expire with the calendar. */
+const FUTURE_DATE = (() => {
+  const d = new Date(Date.now() + 7 * 86_400_000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+})();
+
 function scriptedCtx(answers: Array<string | undefined>) {
   const notices: Array<[string, string | undefined]> = [];
   const ctx = {
@@ -420,16 +505,16 @@ test("the interactive mode picker applies each choice", { skip }, async (t) => {
   assert.equal(ps.savedPreset, "frontier_lead");
 
   // A provider allow-list, saved through the --until branch.
-  await mode.handler("", scriptedCtx(["providers…: allow only these", "subq,anthropic", "Save until a date…", "2026-12-13"]).ctx);
+  await mode.handler("", scriptedCtx(["providers…: allow only these", "subq,anthropic", "Save until a date…", FUTURE_DATE]).ctx);
   assert.equal(ps.savedMode?.name, "providers");
   assert.deepEqual(ps.savedMode?.providers, ["subq", "anthropic"]);
-  assert.equal(ps.savedMode?.until, "2026-12-13");
+  assert.equal(ps.savedMode?.until, FUTURE_DATE);
 
   // A pin with an end date.
-  await mode.handler("", scriptedCtx(["pin…: always one model", "subq/subq-savant-1.4", "Save until a date…", "2026-12-13"]).ctx);
+  await mode.handler("", scriptedCtx(["pin…: always one model", "subq/subq-savant-1.4", "Save until a date…", FUTURE_DATE]).ctx);
   assert.equal(ps.savedMode?.name, "pin");
   assert.equal(ps.savedMode?.pin, "subq/subq-savant-1.4");
-  assert.equal(ps.savedMode?.until, "2026-12-13");
+  assert.equal(ps.savedMode?.until, FUTURE_DATE);
 
   // Clearing the preset, and cancelling the picker.
   await mode.handler("", scriptedCtx(["clear preset"]).ctx);
@@ -513,6 +598,35 @@ test("/router-ui start twice reuses the running panel", { skip }, async (t) => {
   assert.match(notices.at(-1)![0], /already running/);
 });
 
+test("the mode picker puts the active choice first", { skip }, async (t) => {
+  const { rt, ps } = setup(t);
+  const mode = commandsFrom(rt).get("harness-mode");
+  const offered: string[][] = [];
+  const ctx = {
+    hasUI: true,
+    mode: "tui",
+    cwd: "/repo",
+    ui: {
+      notify: () => {},
+      select: async (_title: string, options: string[]) => {
+        offered.push(options);
+        return undefined;
+      },
+      input: async () => undefined,
+    },
+  } as any;
+  ps.savedPreset = "frontier_lead";
+  await mode.handler("", ctx);
+  assert.ok(offered.at(-1)![0]!.startsWith("preset frontier_lead:"), "the active preset is first");
+  ps.savedPreset = undefined;
+  ps.savedMode = { name: "pin", pin: "subq/subq-savant-1.4" };
+  await mode.handler("", ctx);
+  assert.ok(offered.at(-1)![0]!.startsWith("pin"), "the active pinned mode is first");
+  ps.savedMode = undefined;
+  await mode.handler("", ctx);
+  assert.ok(offered.at(-1)![0]!.startsWith("auto:"), "auto is first when nothing is set");
+});
+
 test("a preset chosen with 'Save until a date' warns and saves the preset", { skip }, async (t) => {
   const { rt, ps } = setup(t);
   const commands = commandsFrom(rt);
@@ -580,4 +694,16 @@ test("saving a mode survives a corrupt settings file", { skip }, async (t) => {
   fs.writeFileSync(file, "{ not json");
   assert.doesNotThrow(() => writeSavedMode(file, { name: "subq-only" }));
   assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).subqHarness.mode.name, "subq-only", "the file is valid again");
+});
+
+test("a pin to a model this box does not have is refused instead of breaking every turn", { skip }, (t) => {
+  const { rt, ps } = setup(t);
+  const ctx = { modelRegistry: { find: (provider: string, id: string) => (provider === "subq" && id === "subq-savant-1.4" ? { id } : undefined) } } as any;
+  const bad = mod!.applyModeArgs(rt, "pin nope/nothing", ctx);
+  assert.equal(bad.ok, false);
+  assert.match(bad.message, /Unknown model nope\/nothing/);
+  assert.equal(ps.sessionMode, undefined, "the pin is not applied");
+  const good = mod!.applyModeArgs(rt, "pin subq/subq-savant-1.4", ctx);
+  assert.equal(good.ok, true);
+  assert.equal((ps.sessionMode as { pin?: string } | undefined)?.pin, "subq/subq-savant-1.4");
 });

@@ -84,3 +84,39 @@ test("an empty block with remove strips the old reminder", () => {
   assert.equal(String(removed[0]?.content), "hello");
   assert.equal(anchorTail(messages, "", { marker: RECITE_MARKER }), messages, "without remove an empty block is a no-op");
 });
+
+test("append mode leaves the prefix untouched and replaces its own message", () => {
+  const messages = [
+    { role: "system", content: "s" },
+    { role: "user", content: "task" },
+    { role: "toolResult", content: "tool output" },
+  ];
+  const once = anchorTail(messages, "note one", { marker: RECITE_MARKER, append: true });
+  assert.equal(once.length, messages.length + 1);
+  assert.deepEqual(once.slice(0, messages.length), messages, "the cached prefix is byte-identical");
+  assert.match(String(once.at(-1)?.content), /note one/);
+  const twice = anchorTail(once, "note two", { marker: RECITE_MARKER, append: true });
+  assert.equal(twice.length, messages.length + 1, "the old anchor is replaced, not stacked");
+  assert.match(String(twice.at(-1)?.content), /note two/);
+  assert.doesNotMatch(String(twice.at(-1)?.content), /note one/);
+  assert.deepEqual(anchorTail(twice, "", { marker: RECITE_MARKER, append: true, remove: true }), messages);
+});
+
+test("a block exactly at maxChars is not truncated", () => {
+  const block = "x".repeat(100);
+  const out = anchorTail([{ role: "user", content: "hi" }], block, { maxChars: 100 });
+  assert.match(String(out[0]?.content), /x{100}$/);
+  assert.doesNotMatch(String(out[0]?.content), /…/);
+});
+
+test("append mode tolerates a message without content and finds a marker in array parts", () => {
+  const messages = [
+    { role: "toolResult" },
+    { role: "user", content: [{ type: "text", text: "keep me" }] },
+    { role: "user", content: [{ type: "text", text: `\n\n${RECITE_MARKER}\nold note` }] },
+  ];
+  const out = anchorTail(messages, "new note", { marker: RECITE_MARKER, append: true });
+  assert.equal(out.length, 3, "the old array-content anchor is replaced, not stacked");
+  assert.match(String(out.at(-1)?.content), /new note/);
+  assert.ok(out.some((m) => Array.isArray(m.content) && m.content.some((part: any) => part?.text === "keep me")), "a plain text part is not a marker");
+});

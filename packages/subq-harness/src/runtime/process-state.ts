@@ -85,10 +85,16 @@ export interface ProcessState {
   sandboxNetwork?: boolean;
   /** How many `verify` steps may run at once (default 1 = serial). */
   verifyParallel?: number;
+  /** The test command used by the opt-in test-impact runner. */
+  testCommand?: string;
   /** How long a risky-command confirmation waits for a human (ms, always > 0). */
   confirmTimeoutMs?: number;
   /** Ask the root's UI to confirm something; undefined when the root has no UI. */
   confirm?: (title: string, message: string) => Promise<import("../risk.ts").ConfirmAnswer>;
+  /** Stall watchdog limits, read by the process-wide fetch wrapper on every request; undefined = off. */
+  stallWatch?: import("./stall-watchdog.ts").StallWatchdogOptions;
+  /** The global fetch is wrapped (once per process: subagent activations must not wrap it again). */
+  stallWatchInstalled?: boolean;
 }
 
 export function processState(): ProcessState {

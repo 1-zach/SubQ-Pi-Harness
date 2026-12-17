@@ -42,6 +42,7 @@ test("the read is capped, numbered, and reports what it skipped", (t) => {
   assert.match(text, /^## big\.txt \(truncated\)/m);
   assert.match(text, /^    1\t/m, "lines are numbered");
   assert.match(text, /Skipped:/);
+
   assert.match(text, /Read 1 file\(s\)/);
 });
 
@@ -53,4 +54,17 @@ test("the read_many tool numbers the files it reads", async (t) => {
   assert.match(out.content[0].text, /## src\/a\.txt/);
   assert.match(out.content[0].text, /    1\tone/);
   assert.deepEqual(out.details.files, ["src/a.txt", "src/deep/b.txt"]);
+});
+
+test("a truncated file never ends inside a surrogate pair", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "read-many-surrogate-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // 3 ASCII chars first, so the emoji file gets an odd number of UTF-16 units.
+  fs.writeFileSync(path.join(root, "a-small.txt"), "abc");
+  fs.writeFileSync(path.join(root, "emoji.txt"), "😀".repeat(3_000));
+  const result = readMany(root, ["emoji.txt", "a-small.txt"], { maxTokens: 1_000 });
+  const emoji = result.files.find((f) => f.path === "emoji.txt")!;
+  assert.equal(emoji.truncated, true);
+  assert.equal(emoji.text.length % 2, 0, "an even number of UTF-16 units: no half of a surrogate pair at the cut");
+  assert.ok([...emoji.text].every((ch) => ch.length === 2), "every kept character is a whole astral code point");
 });

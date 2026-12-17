@@ -21,3 +21,10 @@ test("gen-presets-doc.mjs runs as a CLI (--check)", () => {
   const r = spawnSync(process.execPath, [path.join(here, "..", "gen-presets-doc.mjs"), "--check"], { encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
 });
+
+test("a frontier target with extra fields is still rendered", () => {
+  // The doc dropped ergo silently when its entry gained `unavailable: true`:
+  // the entry regex must not care about fields after key and label.
+  const parsed = parsePresets('export const TIER3_CHOICES = [\n  { key: "ergo", label: "Ergo", unavailable: true },\n];');
+  assert.deepEqual(parsed.tier3, [{ key: "ergo", label: "Ergo" }]);
+});

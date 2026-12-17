@@ -30,6 +30,15 @@ export interface PruneOptions {
    * than it saves; wait until there is enough. Default 20,000 (~5K tokens).
    */
   minTotalChars?: number;
+  /**
+   * Hysteresis: the clearing frontier advances in whole steps of this many
+   * tool results. With R results in the list, only the first
+   * max(0, floor((R - keepRecent) / step) * step) of them (in order of
+   * appearance) may be cleared, so between two steps the cleared set - and
+   * the prompt prefix the provider cached - does not change. Default 1 (the
+   * frontier follows every new result); a value below 1 or not finite is 1.
+   */
+  step?: number;
 }
 
 export interface PruneResult {
@@ -136,24 +145,37 @@ export function truncateToolResults(messages: readonly ContextMessage[], options
 }
 
 /**
- * Replace old, large tool results with a stub. The most recent `keepRecent`
- * results, error results and anything already cleared are kept. Returns the
- * original array when nothing changed.
+ * Replace old, large tool results with a stub. Only results before the
+ * clearing frontier are candidates (the most recent `keepRecent` never are;
+ * see `step`), and error results and anything already cleared are kept.
+ * Returns the original array when nothing changed.
  */
 export function pruneToolResults(messages: readonly ContextMessage[], options: PruneOptions = {}): PruneResult {
-  const keepRecent = Math.max(0, options.keepRecent ?? 10);
+  // A fractional keep is a whole count (the old newest-first walk kept floor(n)).
+  const keepRecent = Math.max(0, Math.floor(options.keepRecent ?? 10));
   const minChars = Math.max(0, options.minChars ?? 4_000);
   const minTotalChars = Math.max(0, options.minTotalChars ?? 20_000);
+  const rawStep = options.step ?? 1;
+  const step = Number.isFinite(rawStep) ? Math.max(1, Math.floor(rawStep)) : 1;
+  let results = 0;
+  for (const message of messages) if (message?.role === "toolResult") results += 1;
+  // The context hook re-runs on the UNEDITED transcript before every call, so
+  // whatever this clears must be a pure function of a prefix that only moves
+  // in whole steps; step 1 is the old "everything but the newest keepRecent".
+  const frontier = Math.max(0, Math.floor((results - keepRecent) / step) * step);
   const candidates: Array<{ at: number; stub: string; saved: number }> = [];
   let seen = 0;
-  for (let i = messages.length - 1; i >= 0; i--) {
+  for (let i = 0; i < messages.length && seen < frontier; i++) {
     const message = messages[i];
     if (message?.role !== "toolResult") continue;
     seen += 1;
-    if (seen <= keepRecent || message.isError || alreadyCleared(message.content)) continue;
+    if (message.isError || alreadyCleared(message.content)) continue;
     const chars = contentChars(message.content);
     if (chars < minChars) continue;
     const stub = `${CLEARED_PREFIX} ${message.toolName ?? "a tool"} was cleared to save context (${chars} chars). Re-run the tool if you need it again.`;
+    // A stub no shorter than the result saves nothing and still costs the
+    // cache from here on (reachable only with a custom minChars near 0).
+    if (stub.length >= chars) continue;
     candidates.push({ at: i, stub, saved: chars - stub.length });
   }
   const savedChars = candidates.reduce((sum, c) => sum + c.saved, 0);

@@ -17,5 +17,8 @@ sessions/
 # eval run outputs (baselines in evals/baselines/ are committed)
 evals/runs/
 
+# lcov output of the harness coverage run (the ratchet baseline is committed)
+coverage-harness.lcov
+
 # skill-scanner output (regenerated; benchmark text is not source)
 reports/

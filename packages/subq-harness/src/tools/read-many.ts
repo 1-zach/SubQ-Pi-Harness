@@ -127,7 +127,11 @@ export function readMany(root: string, entries: readonly string[], options: { ma
       continue;
     }
     const text = buffer.toString("utf8");
-    const keep = Math.min(text.length, remaining);
+    let keep = Math.min(text.length, remaining);
+    // Slice by UTF-16 unit, but never between a surrogate pair: half an emoji
+    // is not a character, and the model would see a lone surrogate.
+    const last = text.charCodeAt(keep - 1);
+    if (keep < text.length && last >= 0xd800 && last <= 0xdbff) keep -= 1;
     const truncated = keep < text.length;
     const slice = truncated ? text.slice(0, keep) : text;
     result.files.push({ path: rel, text: slice, lines: slice.split("\n").length, truncated });
@@ -146,7 +150,7 @@ export function renderReadMany(result: ReadManyResult): string {
   return [...parts, ...manifest, "", `Read ${result.files.length} file(s), ~${Math.ceil(result.totalChars / 4)} tokens${result.truncated ? " (truncated)" : ""}.`].join("\n");
 }
 
-/** Register `read_many` (opt-in: PI_SUBQ_READ_MANY=1). */
+/** Register `read_many` (on by default; PI_SUBQ_READ_MANY=0 disables). */
 export function registerReadManyTool(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "read_many",

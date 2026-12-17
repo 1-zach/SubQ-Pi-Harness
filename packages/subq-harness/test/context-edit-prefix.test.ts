@@ -69,3 +69,35 @@ test("a small conversation is left completely untouched", () => {
   assert.equal(pruned.pruned, 0);
   assert.deepEqual(changed(messages, pruned.messages), []);
 });
+
+test("with a step, a message appended inside a frontier step leaves every earlier message byte-identical", () => {
+  // The point of `step`: the context hook re-edits the unedited transcript before
+  // every call, so the request only keeps its cached prefix when the edit of the
+  // old messages is the same as last time. Replay each conversation one message
+  // at a time; only a frontier step may rewrite what was sent before.
+  const rng = lcg(20261216);
+  let steps = 0;
+  for (let round = 0; round < 40; round++) {
+    const messages = conversation(rng);
+    const keepRecent = Math.floor(rng() * 12);
+    const step = 1 + Math.floor(rng() * 25);
+    const policy = { keepRecent, minChars: Math.floor(rng() * 2_000), minTotalChars: Math.floor(rng() * 20_000), step };
+    let before: any[] = [];
+    let frontierBefore = 0;
+    let rewrittenBefore: number[] = [];
+    for (let n = 1; n <= messages.length; n++) {
+      const sent = messages.slice(0, n);
+      const results = sent.filter((m) => m.role === "toolResult").length;
+      const frontier = Math.max(0, Math.floor((results - keepRecent) / step) * step);
+      const out = pruneToolResults(sent, policy).messages;
+      const rewritten = changed(sent, out);
+      if (frontier === frontierBefore) assert.deepEqual(out.slice(0, n - 1), before, `round ${round}: message ${n} rewrote the prefix inside a step`);
+      else steps += 1;
+      for (const i of rewrittenBefore) assert.ok(rewritten.includes(i), `round ${round}: message ${i} was restored after it was cleared`);
+      before = [...out];
+      frontierBefore = frontier;
+      rewrittenBefore = rewritten;
+    }
+  }
+  assert.ok(steps > 40, `only ${steps} frontier steps were exercised`);
+});

@@ -93,6 +93,175 @@
         ],
         "mode": "subset"
       }
+    },
+    {
+      "id": "delegate-rename",
+      "tags": [
+        "fleet",
+        "delegation"
+      ],
+      "prompt": "This is mechanical: rename OLD to NEW in every file under data/ and make `node check.mjs` pass. Delegate the edit to a short-context worker with the delegate tool, then verify the result yourself.",
+      "fixture": {
+        "dir": "../fixtures/delegate-rename"
+      },
+      "solution": {
+        "files": {
+          "data/f01.txt": "NEW value 01\n",
+          "data/f02.txt": "NEW value 02\n",
+          "data/f03.txt": "NEW value 03\n",
+          "data/f04.txt": "NEW value 04\n",
+          "data/f05.txt": "NEW value 05\n",
+          "data/f06.txt": "NEW value 06\n",
+          "data/f07.txt": "NEW value 07\n",
+          "data/f08.txt": "NEW value 08\n",
+          "data/f09.txt": "NEW value 09\n",
+          "data/f10.txt": "NEW value 10\n",
+          "data/f11.txt": "NEW value 11\n",
+          "data/f12.txt": "NEW value 12\n",
+          "data/f13.txt": "NEW value 13\n",
+          "data/f14.txt": "NEW value 14\n",
+          "data/f15.txt": "NEW value 15\n",
+          "data/f16.txt": "NEW value 16\n",
+          "data/f17.txt": "NEW value 17\n",
+          "data/f18.txt": "NEW value 18\n",
+          "data/f19.txt": "NEW value 19\n",
+          "data/f20.txt": "NEW value 20\n",
+          "data/f21.txt": "NEW value 21\n",
+          "data/f22.txt": "NEW value 22\n",
+          "data/f23.txt": "NEW value 23\n",
+          "data/f24.txt": "NEW value 24\n",
+          "data/f25.txt": "NEW value 25\n",
+          "data/f26.txt": "NEW value 26\n",
+          "data/f27.txt": "NEW value 27\n",
+          "data/f28.txt": "NEW value 28\n",
+          "data/f29.txt": "NEW value 29\n",
+          "data/f30.txt": "NEW value 30\n",
+          "data/f31.txt": "NEW value 31\n",
+          "data/f32.txt": "NEW value 32\n",
+          "data/f33.txt": "NEW value 33\n",
+          "data/f34.txt": "NEW value 34\n",
+          "data/f35.txt": "NEW value 35\n",
+          "data/f36.txt": "NEW value 36\n",
+          "data/f37.txt": "NEW value 37\n",
+          "data/f38.txt": "NEW value 38\n",
+          "data/f39.txt": "NEW value 39\n",
+          "data/f40.txt": "NEW value 40\n",
+          "data/f41.txt": "NEW value 41\n",
+          "data/f42.txt": "NEW value 42\n",
+          "data/f43.txt": "NEW value 43\n",
+          "data/f44.txt": "NEW value 44\n",
+          "data/f45.txt": "NEW value 45\n",
+          "data/f46.txt": "NEW value 46\n",
+          "data/f47.txt": "NEW value 47\n",
+          "data/f48.txt": "NEW value 48\n",
+          "data/f49.txt": "NEW value 49\n",
+          "data/f50.txt": "NEW value 50\n",
+          "data/f51.txt": "NEW value 51\n",
+          "data/f52.txt": "NEW value 52\n",
+          "data/f53.txt": "NEW value 53\n",
+          "data/f54.txt": "NEW value 54\n",
+          "data/f55.txt": "NEW value 55\n",
+          "data/f56.txt": "NEW value 56\n",
+          "data/f57.txt": "NEW value 57\n",
+          "data/f58.txt": "NEW value 58\n",
+          "data/f59.txt": "NEW value 59\n",
+          "data/f60.txt": "NEW value 60\n"
+        }
+      },
+      "grader": {
+        "type": "all",
+        "of": [
+          {
+            "type": "trajectory",
+            "expected": [
+              "delegate"
+            ],
+            "mode": "subset"
+          },
+          {
+            "type": "command",
+            "run": "node check.mjs"
+          }
+        ]
+      }
+    },
+    {
+      "id": "rename-mechanical",
+      "tags": [
+        "fleet"
+      ],
+      "prompt": "This is mechanical: rename OLD to NEW in every file under data/ and make `node check.mjs` pass.",
+      "fixture": {
+        "dir": "../fixtures/delegate-rename"
+      },
+      "solution": {
+        "files": {
+          "data/f01.txt": "NEW value 01\n",
+          "data/f02.txt": "NEW value 02\n",
+          "data/f03.txt": "NEW value 03\n",
+          "data/f04.txt": "NEW value 04\n",
+          "data/f05.txt": "NEW value 05\n",
+          "data/f06.txt": "NEW value 06\n",
+          "data/f07.txt": "NEW value 07\n",
+          "data/f08.txt": "NEW value 08\n",
+          "data/f09.txt": "NEW value 09\n",
+          "data/f10.txt": "NEW value 10\n",
+          "data/f11.txt": "NEW value 11\n",
+          "data/f12.txt": "NEW value 12\n",
+          "data/f13.txt": "NEW value 13\n",
+          "data/f14.txt": "NEW value 14\n",
+          "data/f15.txt": "NEW value 15\n",
+          "data/f16.txt": "NEW value 16\n",
+          "data/f17.txt": "NEW value 17\n",
+          "data/f18.txt": "NEW value 18\n",
+          "data/f19.txt": "NEW value 19\n",
+          "data/f20.txt": "NEW value 20\n",
+          "data/f21.txt": "NEW value 21\n",
+          "data/f22.txt": "NEW value 22\n",
+          "data/f23.txt": "NEW value 23\n",
+          "data/f24.txt": "NEW value 24\n",
+          "data/f25.txt": "NEW value 25\n",
+          "data/f26.txt": "NEW value 26\n",
+          "data/f27.txt": "NEW value 27\n",
+          "data/f28.txt": "NEW value 28\n",
+          "data/f29.txt": "NEW value 29\n",
+          "data/f30.txt": "NEW value 30\n",
+          "data/f31.txt": "NEW value 31\n",
+          "data/f32.txt": "NEW value 32\n",
+          "data/f33.txt": "NEW value 33\n",
+          "data/f34.txt": "NEW value 34\n",
+          "data/f35.txt": "NEW value 35\n",
+          "data/f36.txt": "NEW value 36\n",
+          "data/f37.txt": "NEW value 37\n",
+          "data/f38.txt": "NEW value 38\n",
+          "data/f39.txt": "NEW value 39\n",
+          "data/f40.txt": "NEW value 40\n",
+          "data/f41.txt": "NEW value 41\n",
+          "data/f42.txt": "NEW value 42\n",
+          "data/f43.txt": "NEW value 43\n",
+          "data/f44.txt": "NEW value 44\n",
+          "data/f45.txt": "NEW value 45\n",
+          "data/f46.txt": "NEW value 46\n",
+          "data/f47.txt": "NEW value 47\n",
+          "data/f48.txt": "NEW value 48\n",
+          "data/f49.txt": "NEW value 49\n",
+          "data/f50.txt": "NEW value 50\n",
+          "data/f51.txt": "NEW value 51\n",
+          "data/f52.txt": "NEW value 52\n",
+          "data/f53.txt": "NEW value 53\n",
+          "data/f54.txt": "NEW value 54\n",
+          "data/f55.txt": "NEW value 55\n",
+          "data/f56.txt": "NEW value 56\n",
+          "data/f57.txt": "NEW value 57\n",
+          "data/f58.txt": "NEW value 58\n",
+          "data/f59.txt": "NEW value 59\n",
+          "data/f60.txt": "NEW value 60\n"
+        }
+      },
+      "grader": {
+        "type": "command",
+        "run": "node check.mjs"
+      }
     }
   ],
   "generators": [

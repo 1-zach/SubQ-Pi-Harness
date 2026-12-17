@@ -335,6 +335,24 @@ function isAlive(pid) {
   }
 }
 
+/** Gone, or (on Linux) only an unreaped zombie: kill(pid, 0) succeeds for a zombie. */
+function isGone(pid) {
+  if (!isAlive(pid)) return true;
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat.slice(stat.lastIndexOf(")") + 1).trim().startsWith("Z");
+  } catch {
+    return false;
+  }
+}
+
+/** Init may reap an orphan late, so wait with a deadline instead of racing it. */
+async function waitGone(pid, timeoutMs = 15_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!isGone(pid) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
+  return isGone(pid);
+}
+
 const GIT_BASH = path.join(process.env.ProgramFiles ?? "C:\\Program Files", "Git", "usr", "bin", "bash.exe");
 
 for (const [scenario, label, skip] of [
@@ -345,7 +363,7 @@ for (const [scenario, label, skip] of [
     process.platform !== "win32" ? "Windows-only" : !fs.existsSync(GIT_BASH) && `Git Bash not found at ${GIT_BASH}`,
   ],
 ]) {
-  test(`timeout on Windows: reaps commands orphaned by the aborted tool, via ${label}`, { skip }, (t) => {
+  test(`timeout on Windows: reaps commands orphaned by the aborted tool, via ${label}`, { skip }, async (t) => {
     const { dir, repo } = makeRepo(t);
     const { code, receipt, fakeLog } = runWorker(
       dir,
@@ -361,11 +379,11 @@ for (const [scenario, label, skip] of [
     assert.equal(receipt.status, "timed_out");
     assert.equal(receipt.shutdown, "stdin-close");
     assert.ok(receipt.leftoverProcessesKilled >= 1, `leftoverProcessesKilled=${receipt.leftoverProcessesKilled}`);
-    assert.equal(isAlive(spawned.grandchildPid), false, "orphaned grandchild was killed");
+    assert.equal(await waitGone(spawned.grandchildPid), true, "orphaned grandchild was killed");
   });
 }
 
-test("timeout on POSIX: reaps commands orphaned by the aborted tool", { skip: process.platform === "win32" ? "POSIX process table" : false }, (t) => {
+test("timeout on POSIX: reaps commands orphaned by the aborted tool", { skip: process.platform === "win32" ? "POSIX process table" : false }, async (t) => {
   const { dir, repo } = makeRepo(t);
   const { code, receipt, fakeLog } = runWorker(
     dir,
@@ -379,7 +397,7 @@ test("timeout on POSIX: reaps commands orphaned by the aborted tool", { skip: pr
   });
   assert.equal(code, EXIT.timed_out);
   assert.ok(receipt.leftoverProcessesKilled >= 1, `leftoverProcessesKilled=${receipt.leftoverProcessesKilled}`);
-  assert.equal(isAlive(spawned.grandchildPid), false, "orphaned grandchild was killed");
+  assert.equal(await waitGone(spawned.grandchildPid), true, "orphaned grandchild was killed");
 });
 
 test("a quoted argument may contain spaces but not cmd.exe metacharacters", () => {

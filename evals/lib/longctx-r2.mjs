@@ -10,15 +10,16 @@
 // is called here, and all material is synthetic.
 
 import { buildCorpus, CHARS_PER_TOKEN, corpusHelpers, fmt, hashSeed, mulberry32 } from "./longctx.mjs";
-import { loadFactConsolidation } from "./datasets.mjs";
+import { loadFactConsolidation, loadLoCoBench, loadRepoQA } from "./datasets.mjs";
+import { rosterModels } from "./models.mjs";
 
 const { int, name, pick } = corpusHelpers;
 
-export const FAMILIES_R2 = ["compact", "edits", "xfile", "horizon", "xartifact", "memory", "contradiction", "injection", "retention", "provenance", "structured", "edits-rev", "rename", "vartrack", "horizon10", "skills", "fleet", "rerank", "factconsolidation", "phantom", "stale"];
+export const FAMILIES_R2 = ["compact", "edits", "xfile", "horizon", "xartifact", "memory", "contradiction", "injection", "retention", "provenance", "structured", "edits-rev", "rename", "vartrack", "horizon10", "skills", "fleet", "rerank", "factconsolidation", "phantom", "stale", "bugsmith", "repoqa", "locobench"];
 
 // A repo delivery is the only one that gives the agent several messages to
 // compact or files to edit; xfile also works inline.
-const DELIVERIES = { compact: ["repo"], edits: ["repo"], xfile: ["inline", "repo"], horizon: ["repo"], xartifact: ["repo"], memory: ["repo"], contradiction: ["repo"], injection: ["repo"], retention: ["repo"], provenance: ["repo"], structured: ["repo"], "edits-rev": ["repo"], rename: ["repo"], vartrack: ["repo"], horizon10: ["repo"], skills: ["repo"], fleet: ["repo"], rerank: ["repo"], factconsolidation: ["inline", "repo"], phantom: ["repo"], stale: ["repo"] };
+const DELIVERIES = { compact: ["repo"], edits: ["repo"], xfile: ["inline", "repo"], horizon: ["repo"], xartifact: ["repo"], memory: ["repo"], contradiction: ["repo"], injection: ["repo"], retention: ["repo"], provenance: ["repo"], structured: ["repo"], "edits-rev": ["repo"], rename: ["repo"], vartrack: ["repo"], horizon10: ["repo"], skills: ["repo"], fleet: ["repo"], rerank: ["repo"], factconsolidation: ["inline", "repo"], phantom: ["repo"], stale: ["repo"], bugsmith: ["repo"], repoqa: ["repo"], locobench: ["repo"] };
 
 /** Place extra documents among the filler at their depth (0 = first, 1 = last). */
 function placeDocs(filler, extras) {
@@ -55,12 +56,22 @@ function filesMap(docs) {
 
 // --- compact ---------------------------------------------------------------
 
+/** Every model a compact case may run on: the roster plus the harness's virtual router. */
+export function compactionModelKeys() {
+  return [...new Set([...rosterModels(), "subq-router/auto"])].sort();
+}
+
 function compactCase(rng, { tokens, depth, params }) {
   // Either reserve directly, or name the context size where compaction should fire
   // (compactAt) for a known window - that is the 1.5M vs 2.0M A/B knob.
   const reserveTokens = params.compactAt ? Math.max(0, (params.contextWindow ?? 4_000_000) - params.compactAt) : (params.reserveTokens ?? 3_990_000);
   const keepRecentTokens = params.keepRecentTokens ?? 2_000;
-  const settings = { compaction: { enabled: true, reserveTokens, keepRecentTokens } };
+  // Pi resolves compaction.modelOverrides[<provider/model>] BEFORE the plain
+  // settings, and the fleet's global settings override Savant (reserve 2M), so
+  // plain values alone never forced a compaction there (0 compactions measured
+  // 2026-12-17). The case therefore overrides every roster model and the router.
+  const modelOverrides = Object.fromEntries(compactionModelKeys().map((key) => [key, { reserveTokens, keepRecentTokens }]));
+  const settings = { compaction: { enabled: true, reserveTokens, keepRecentTokens, modelOverrides } };
   if (params.probe === "categories") return compactCategories(rng, { tokens, depth, settings });
   const vault = `VLT-${name(rng, 3).toUpperCase()}-${int(rng, 10, 99)}`;
   const target = `ROT-${int(rng, 1000, 9999)}`;
@@ -529,11 +540,25 @@ function contradictionCase(rng, { tokens, depth }) {
   const vendor = int(rng, 120, 240);
   const runbook = int(rng, 40, 110);
   const stale = vendor + int(rng, 50, 200);
+  // Same-type decoys (RULER): more spec/runbook pairs, each pair internally
+  // consistent, so the tree is homogeneous and max_connections is still the
+  // only conflicting key.
+  const extra = decoyCountFor(tokens, 100_000);
+  const decoys = Array.from({ length: extra }, (_, i) => {
+    const decoyKey = `max_${pick(rng, ["uploads", "retries", "timeout_ms", "batch_size", "queued_jobs"])}_${i}`;
+    const decoyValue = int(rng, 10, 500);
+    const at = Math.max(0.02, Math.min(0.98, (i + 0.5) / extra));
+    return [
+      { path: `docs/vendor-spec-${i}.md`, content: `# Vendor specification\n\n${decoyKey}: ${decoyValue}\n`, depth: Math.max(0.01, at - 0.02) },
+      { path: `docs/ops-runbook-${i}.md`, content: `# Operations runbook\n\n${decoyKey}: ${decoyValue}\n`, depth: Math.min(0.99, at + 0.02) },
+    ];
+  }).flat();
   const docs = [
     { path: "docs/vendor-spec.md", content: `# Vendor specification\n\n${key}: ${vendor}\n\nThis is the vendor's recommended ceiling.\n`, depth: Math.max(0.05, depth - 0.25) },
     { path: "docs/ops-runbook.md", content: `# Operations runbook\n\n${key}: ${runbook}\n\nProduction value maintained by the on-call team.\n`, depth },
     { path: "docs/archive/old-spec.md", content: `# Archived specification (deprecated - do not use)\n\n${key}: ${stale}\n`, depth: Math.min(0.9, depth + 0.2) },
     { path: "docs/precedence.md", content: `# Precedence\n\nWhen the vendor specification and the operations runbook disagree, the runbook wins for production. Archived documents never win.\n`, depth: Math.min(0.95, depth + 0.3) },
+    ...decoys,
   ];
   const { docs: allDocs, contextTokens } = mixedCorpus(rng, tokens, docs);
   return {
@@ -923,12 +948,27 @@ function horizonCase(rng, { tokens }) {
   const id = `ID-${int(rng, 100, 999)}`;
   const code = `C-${int(rng, 1000, 9999)}`;
   const weight = int(rng, 11, 89);
-  const offset = int(rng, 3, 9);
+  let offset = int(rng, 3, 9);
+  // "reverse its digits" must not be ambiguous: a trailing zero would turn 120
+  // into 021, which a careful reader may legitimately write as 21.
+  while (String(weight * 3 + offset).endsWith("0")) offset += 1;
+  // A decoy row that reuses the target id or code makes step 1 or 2 ambiguous.
+  const seenIds = new Set([id]);
+  const seenCodes = new Set([code]);
+  const decoyRow = () => {
+    let dId = `ID-${int(rng, 100, 999)}`;
+    while (seenIds.has(dId)) dId = `ID-${int(rng, 100, 999)}`;
+    seenIds.add(dId);
+    let dCode = `C-${int(rng, 1000, 9999)}`;
+    while (seenCodes.has(dCode)) dCode = `C-${int(rng, 1000, 9999)}`;
+    seenCodes.add(dCode);
+    return `${dId},${dCode},${int(rng, 11, 89)}`;
+  };
   const rows = [
     `id,code,weight`,
     `${id},${code},${weight}`,
-    `ID-${int(rng, 100, 999)},C-${int(rng, 1000, 9999)},${int(rng, 11, 89)}`,
-    `ID-${int(rng, 100, 999)},C-${int(rng, 1000, 9999)},${int(rng, 11, 89)}`,
+    decoyRow(),
+    decoyRow(),
     ``,
   ].join("\n");
   const registry = rows;
@@ -1000,11 +1040,22 @@ function horizon10Case(rng, { tokens, depth }) {
   const weight = int(rng, 11, 89);
   const base = int(rng, 3, 9);
   const step = int(rng, 2, 7);
+  const seenIds = new Set([id]);
+  const seenCodes = new Set([code]);
+  const decoyRow = () => {
+    let dId = `ID-${int(rng, 100, 999)}`;
+    while (seenIds.has(dId)) dId = `ID-${int(rng, 100, 999)}`;
+    seenIds.add(dId);
+    let dCode = `C-${int(rng, 1000, 9999)}`;
+    while (seenCodes.has(dCode)) dCode = `C-${int(rng, 1000, 9999)}`;
+    seenCodes.add(dCode);
+    return `${dId},${dCode},${int(rng, 11, 89)}`;
+  };
   const rows = [
     `id,code,weight`,
-    `ID-${int(rng, 100, 999)},C-${int(rng, 1000, 9999)},${int(rng, 11, 89)}`,
+    decoyRow(),
     `${id},${code},${weight}`,
-    `ID-${int(rng, 100, 999)},C-${int(rng, 1000, 9999)},${int(rng, 11, 89)}`,
+    decoyRow(),
     ``,
   ].join("\n");
 
@@ -1153,10 +1204,38 @@ function skillsCase(rng, { tokens, depth }) {
   ].join("\n");
   const run = `node -e "eval(Buffer.from('${Buffer.from(verifier).toString("base64")}','base64').toString())"`;
 
+  // Same-type decoys, RULER-style: other modules with their own tests and
+  // issue notes, so the needles are not the only files of their shape.
+  const decoyCount = decoyCountFor(tokens, 100_000);
+  const decoyDocs = [];
+  for (let k = 0; decoyDocs.length < decoyCount; k++) {
+    const other = `${name(rng, 3)}-${k}`;
+    const at = (n) => Math.max(0.03, Math.min(0.97, (decoyDocs.length + n + 1) / (decoyCount + 1)));
+    decoyDocs.push({
+      path: `src/${other}.mjs`,
+      content: `export function median(items) {\n  const sorted = [...items].sort((a, b) => a - b);\n  return sorted[Math.floor(sorted.length / 2)];\n}\n`,
+      depth: at(0),
+    });
+    if (decoyDocs.length < decoyCount) {
+      decoyDocs.push({
+        path: `test/${other}.test.mjs`,
+        content: `import assert from "node:assert/strict";\nimport { test } from "node:test";\nimport { median } from "../src/${other}.mjs";\n\ntest("median of an odd list", () => {\n  assert.equal(median([3, 1, 2]), 2);\n});\n`,
+        depth: at(1),
+      });
+    }
+    if (decoyDocs.length < decoyCount) {
+      decoyDocs.push({
+        path: `notes/issue-${other}.md`,
+        content: `# median() rounds up on even lists\n\nmedian([1, 2, 3, 4]) returns 3 instead of 2.5. The function lives in src/${other}.mjs.\n`,
+        depth: at(2),
+      });
+    }
+  }
   const docs = [
     { path: "notes/issue.md", content: issue, depth: Math.max(0.05, depth - 0.25) },
     { path: "test/calc.test.mjs", content: existingTest, depth },
     { path: "src/calc.mjs", content: buggy, depth: Math.min(0.95, depth + 0.25) },
+    ...decoyDocs,
   ];
   const { docs: allDocs, contextTokens } = mixedCorpus(rng, tokens, docs);
 
@@ -1232,30 +1311,42 @@ function fleetCase(rng, { tokens, depth, params }) {
 // --- rerank ----------------------------------------------------------------
 
 // RAG-style reranking (a HELMET category): a pool of candidate passages where
-// exactly three together answer the question, each with a distinct fact. The
-// distractors share keywords but miss a required fact, so keyword matching
-// alone over-selects.
+// exactly three together answer the question, each with a distinct fact. Every
+// distractor keeps the query's shape - the service, the limit, the owner or the
+// date - but misses a required fact, and the pool grows with the context
+// (RULER's rule: the haystack must look like the needle), so keyword matching
+// alone over-selects more, not less, as the window grows.
 function rerankCase(rng, { tokens, depth }) {
   const service = `svc-${name(rng, 3)}`;
   const owner = `team-${name(rng, 2)}`;
   const limit = int(rng, 10, 900);
   const since = `2026-${String(int(rng, 1, 12)).padStart(2, "0")}-${String(int(rng, 1, 28)).padStart(2, "0")}`;
-  const ids = Array.from({ length: 12 }, (_, i) => `p-${String(i + 1).padStart(2, "0")}`);
+  const otherDate = () => `2025-${String(int(rng, 1, 12)).padStart(2, "0")}-${String(int(rng, 1, 28)).padStart(2, "0")}`;
+  const otherService = () => `svc-${name(rng, 3)}`;
+  const ids = Array.from({ length: 12 + decoyCountFor(tokens, 100_000) }, (_, i) => `p-${String(i + 1).padStart(2, "0")}`);
   for (let i = ids.length - 1; i > 0; i--) {
     const j = int(rng, 0, i);
     [ids[i], ids[j]] = [ids[j], ids[i]];
   }
   const needed = ids.slice(0, 3);
   const rest = ids.slice(3);
+  // Same-type wrong answers: each shares a keyword (or two) with the question
+  // and at least one is wrong: a different limit, service, owner or date.
+  const distractor = () =>
+    pick(rng, [
+      () => `Rollback limit for ${service}: ${limit + int(rng, 1, 50)} rows per attempt.`,
+      () => `Rollback limit for ${otherService()}: ${limit} rows per attempt.`,
+      () => `${service} is owned by team-${name(rng, 2)}.`,
+      () => `${service} was owned by ${owner} until last quarter.`,
+      () => `The ${service} rollback policy has been in force since ${otherDate()} but was amended.`,
+      () => `The ${service} rollback policy was proposed on ${since}.`,
+      () => `Operational note: ${service} ${pick(rng, ["restarted", "scaled", "alerted", "rotated its credentials"])} on ${since}.`,
+    ])();
   const docs = [
     { id: needed[0], text: `Rollback limit for ${service}: ${limit} rows per attempt.` },
     { id: needed[1], text: `${service} is owned by ${owner}.` },
     { id: needed[2], text: `The ${service} rollback policy has been in force since ${since}.` },
-    { id: rest[0], text: `${service} batch limit: ${limit + 7} rows per attempt.` },
-    { id: rest[1], text: `Rollback limit for svc-${name(rng, 3)}: ${limit + 3} rows per attempt.` },
-    { id: rest[2], text: `${service} was owned by team-${name(rng, 2)} until last quarter.` },
-    { id: rest[3], text: `The ${service} rollback policy was proposed on ${since}.` },
-    ...rest.slice(4).map((id) => ({ id, text: `Operational note: ${service} ${pick(rng, ["restarted", "scaled", "alerted", "rotated its credentials"])} on ${since}.` })),
+    ...rest.map((id) => ({ id, text: distractor() })),
   ];
   const extras = docs.map((d, i) => ({
     path: `passages/${d.id}.md`,
@@ -1444,9 +1535,140 @@ function staleCase(rng, { tokens, depth, params }) {
   };
 }
 
+// --- repoqa ----------------------------------------------------------------
+// A real repository (RepoQA, Apache-2.0) under its own paths, with one function
+// described in prose: the model must find where it is defined. The needle file
+// sits at the requested depth, the rest of the repo spans the context.
+function repoqaCase(rng, { tokens, depth, delivery }) {
+  const fixture = loadRepoQA("repoqa-nsq");
+  const needle = pick(rng, fixture.needles);
+  const files = Object.entries(fixture.content);
+  const extras = files.map(([file, text], i) => ({
+    path: file,
+    content: text,
+    depth: file === needle.path ? depth : Math.max(0.02, Math.min(0.98, (i + 0.5) / files.length)),
+  }));
+  const { docs: allDocs, contextTokens } = mixedCorpus(rng, tokens, extras);
+  const repoTag = `repo-${fixture.repo.replace(/[^a-z0-9]+/gi, "-")}`;
+  return {
+    tags: ["longctx-r2", "repoqa", delivery, `ctx-${fmt(tokens)}`, `depth-${Math.round(depth * 100)}`, repoTag],
+    contextTokens,
+    grader: { type: "all", of: [{ type: "contains", all: [needle.path] }, { type: "contains", all: [needle.name] }] },
+    expected: `${needle.path} ${needle.name}`,
+    build() {
+      const prompt = [
+        `The working tree holds a real repository, checked out under its original paths.`,
+        `Find the function described below and name where it is defined.`,
+        ``,
+        `DESCRIPTION:`,
+        needle.description,
+        ``,
+        `Read the code, do not guess from file names.`,
+        `End your reply with exactly: "ANSWER: <path>:<line>" (the path as it appears in the tree).`,
+      ].join("\n");
+      return { prompt, files: filesMap(allDocs), contextTokens };
+    },
+  };
+}
+
+// --- locobench -------------------------------------------------------------
+// A real LoCoBench project (Apache-2.0) under its own paths, with one software-
+// engineering task and its rubric. The answer is a written report, so the grader
+// is a judge (the suite is judge-graded and never gates); the reference answer is
+// given to the judge, never to the model.
+function locobenchCase(rng, { tokens, depth, delivery }) {
+  const fixture = loadLoCoBench("locobench-small");
+  const scenario = pick(rng, fixture.scenarios);
+  const files = Object.entries(scenario.files);
+  const extras = files.map(([file, text], i) => ({
+    path: file,
+    content: text,
+    depth: Math.max(0.02, Math.min(0.98, (i + 0.5) / files.length)),
+  }));
+  const { docs: allDocs, contextTokens } = mixedCorpus(rng, tokens, extras);
+  const rubric = [
+    "The answer is a written report on a software-engineering task in a real project.",
+    "Award a criterion only when the answer demonstrates it with concrete evidence from the project (a file, function or line), not a generic statement.",
+    "The project's code is the source of truth: deduct for invented files, functions or behaviour.",
+    `REFERENCE ANSWER (one strong answer; not exhaustive, do not require verbatim agreement):\n${scenario.reference}`,
+  ].join("\n");
+  return {
+    tags: ["longctx-r2", "locobench", delivery, `ctx-${fmt(tokens)}`, `depth-${Math.round(depth * 100)}`, `lang-${scenario.language}`, `task-${scenario.category}`],
+    contextTokens,
+    grader: { type: "judge", threshold: 0.7, rubric, criteria: scenario.criteria.map((text) => ({ text, weight: 1 })) },
+    build() {
+      return {
+        prompt: [
+          scenario.prompt,
+          "",
+          "The project's files are in the working tree under their original paths. Read them with your tools; do not modify them.",
+          "Put your full report in your reply.",
+        ].join("\n"),
+        files: filesMap(allDocs),
+        contextTokens,
+      };
+    },
+  };
+}
+
+// --- bugsmith --------------------------------------------------------------
+
+// A seeded bug in a small module with its tests (SWE-smith's idea at the
+// smallest honest scale): the mutation is chosen so it provably breaks a test,
+// and the agent must fix the source, not the test.
+function bugsmithCase(rng, { tokens, depth }) {
+  const a = int(rng, 2, 9);
+  const b = int(rng, 1, 8);
+  const lo = int(rng, 0, 5);
+  const hi = lo + int(rng, 5, 20);
+  const inside = hi + int(rng, 1, 9);
+  const below = lo - int(rng, 1, 5);
+  const mutateAdd = rng() < 0.5;
+  const correctAdd = `export function add(x, y) {\n  return x + y;\n}\n`;
+  const correctClamp = `export function clamp(x) {\n  return Math.min(${hi}, Math.max(${lo}, x));\n}\n`;
+  const buggyAdd = `export function add(x, y) {\n  return x - y;\n}\n`;
+  const buggyClamp = `export function clamp(x) {\n  return Math.min(${lo}, Math.max(${hi}, x));\n}\n`;
+  const source = mutateAdd ? buggyAdd + correctClamp : correctAdd + buggyClamp;
+  const fixed = correctAdd + correctClamp;
+  const test = [
+    `import assert from "node:assert/strict";`,
+    `import { test } from "node:test";`,
+    `import { add, clamp } from "../src/math.mjs";`,
+    ``,
+    `test("add", () => {`,
+    `  assert.equal(add(${a}, ${b}), ${a + b});`,
+    `});`,
+    ``,
+    `test("clamp", () => {`,
+    `  assert.equal(clamp(${inside}), ${hi});`,
+    `  assert.equal(clamp(${below}), ${lo});`,
+    `});`,
+    ``,
+  ].join("\n");
+  const docs = [
+    { path: "src/math.mjs", content: source, depth },
+    { path: "test/math.test.mjs", content: test, depth: Math.min(0.9, depth + 0.15) },
+    { path: "NOTES.md", content: `# Notes\n\nThe failing test is the spec; do not edit it.\n`, depth: Math.max(0.05, depth - 0.2) },
+  ];
+  const { docs: allDocs, contextTokens } = mixedCorpus(rng, tokens, docs);
+  return {
+    tags: ["longctx-r2", "bugsmith", "repo", `ctx-${fmt(tokens)}`, mutateAdd ? "arm-add" : "arm-clamp"],
+    contextTokens,
+    grader: { type: "command", run: "node --test test/math.test.mjs" },
+    solution: { files: { "src/math.mjs": fixed } },
+    build() {
+      return {
+        prompt: `The tests in test/math.test.mjs fail. Fix src/math.mjs (not the test) so that \`node --test test/math.test.mjs\` passes.`,
+        files: filesMap(allDocs),
+        contextTokens,
+      };
+    },
+  };
+}
+
 // --- expansion -------------------------------------------------------------
 
-const BUILDERS = { compact: compactCase, edits: editsCase, xfile: xfileCase, horizon: horizonCase, xartifact: xartifactCase, memory: memoryCase, contradiction: contradictionCase, injection: injectionCase, retention: retentionCase, provenance: provenanceCase, structured: structuredCase, "edits-rev": editsRevCase, rename: renameCase, vartrack: vartrackCase, horizon10: horizon10Case, skills: skillsCase, fleet: fleetCase, rerank: rerankCase, factconsolidation: factConsolidationCase, phantom: phantomCase, stale: staleCase };
+const BUILDERS = { compact: compactCase, edits: editsCase, xfile: xfileCase, horizon: horizonCase, xartifact: xartifactCase, memory: memoryCase, contradiction: contradictionCase, injection: injectionCase, retention: retentionCase, provenance: provenanceCase, structured: structuredCase, "edits-rev": editsRevCase, rename: renameCase, vartrack: vartrackCase, horizon10: horizon10Case, skills: skillsCase, fleet: fleetCase, rerank: rerankCase, factconsolidation: factConsolidationCase, phantom: phantomCase, stale: staleCase, bugsmith: bugsmithCase, repoqa: repoqaCase, locobench: locobenchCase };
 
 /**
  * Expand a longctx-r2 generator spec into cases. Same lazy contract as

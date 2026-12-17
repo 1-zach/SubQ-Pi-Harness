@@ -9,6 +9,7 @@
 //                                 [--budget-usd n] [--judge-model m] [--keep]
 //                                 [--pace provider=minIntervalMs[:concurrency[:tpm]]]...
 //                                 [--baseline file] [--gate] [--sandbox srt|none] [--fail-fast] [--env K=V]
+//                                 [--variants-only]  run only the --variant arms, not the plain one
 //                                 [--variant name=<pi-arg>[,<pi-arg>...]]...  A/B: each variant
 //                                 runs every model again as "<model>+<name>" with those Pi args
 //                                 [--param key=value]...    goose-style recipe parameters
@@ -47,7 +48,7 @@ export const DEFAULT_PACE = Object.freeze({ subq: { concurrency: 1, minIntervalM
 
 class UsageError extends Error {}
 
-const BOOLEAN_OPTS = new Set(["resume", "gate", "keep", "json", "help", "fail-fast", "two-try", "force", "shuffle"]);
+const BOOLEAN_OPTS = new Set(["resume", "gate", "keep", "json", "help", "fail-fast", "two-try", "force", "shuffle", "variants-only"]);
 const VALUE_OPTS = new Set([
   "a", "alpha", "b", "baseline", "budget-usd", "canary", "delivery", "depth", "env", "executor", "family",
   "filter", "format", "harness-mode", "judge-model", "max-cost-usd", "models", "out", "pace", "parallel", "param",
@@ -124,9 +125,16 @@ export function parseVariants(entries = []) {
 }
 
 /** The run's model keys: every model, then every model again per variant ("<model>+<name>"). */
-export function withVariants(models, variants) {
+export function withVariants(models, variants, { variantsOnly = false } = {}) {
   const names = Object.keys(variants ?? {});
-  return [...models, ...names.flatMap((n) => models.map((m) => `${m}+${n}`))];
+  const arms = names.flatMap((n) => models.map((m) => `${m}+${n}`));
+  // --variants-only drops the plain arm: both sides of the A/B then carry their
+  // own Pi args (e.g. -ne,-e,<checkout> so every arm loads the same harness).
+  if (variantsOnly) {
+    if (!arms.length) throw new UsageError("--variants-only needs at least one --variant");
+    return arms;
+  }
+  return [...models, ...arms];
 }
 
 /** --env KEY=VALUE entries (repeatable): extra environment for the worker. */
@@ -175,7 +183,12 @@ function loadSummary(p) {
   if (fs.existsSync(p) && fs.statSync(p).isDirectory()) {
     if (fs.existsSync(path.join(p, "results.jsonl"))) {
       const meta = JSON.parse(fs.readFileSync(path.join(p, "meta.json"), "utf8"));
-      return summarize(readResults(p), meta);
+      const summary = summarize(readResults(p), meta);
+      // The suite file is the authority on whether this is judge-graded: an
+      // older summary predates the flag, and a judge suite must never gate.
+      const suiteFile = meta.suite ? path.join(REPO, "evals", "suites", `${meta.suite}.json`) : null;
+      if (suiteFile && fs.existsSync(suiteFile)) summary.judgeOnly = loadSuite(suiteFile).judgeOnly;
+      return summary;
     }
     const summaryFile = path.join(p, "summary.json");
     if (fs.existsSync(summaryFile)) return JSON.parse(fs.readFileSync(summaryFile, "utf8"));
@@ -257,7 +270,7 @@ async function run(argv) {
       const cases = args.shuffle ? shuffleCases(matched, Number(args.seed ?? 1)) : matched;
       const selfTest = args.executor === "oracle" || args.executor === "noop";
       const variants = parseVariants(args.variant);
-      const models = withVariants(selfTest ? [`${args.executor}/${args.executor}`] : resolveModels(args.models, suite.defaults), variants);
+      const models = withVariants(selfTest ? [`${args.executor}/${args.executor}`] : resolveModels(args.models, suite.defaults), variants, { variantsOnly: Boolean(args["variants-only"]) });
       if (args.sandbox && !["srt", "none", "sandcastle"].includes(args.sandbox)) throw new UsageError(`invalid --sandbox ${args.sandbox}`);
       if (args.executor !== undefined && !["worker", "oracle", "noop"].includes(args.executor)) {
         throw new UsageError(`--executor must be worker, oracle or noop (got '${args.executor}')`);
@@ -272,6 +285,12 @@ async function run(argv) {
       if (args.baseline && !fs.existsSync(args.baseline)) throw new UsageError(`--baseline ${args.baseline} does not exist`);
       if (args.gate && !fs.existsSync(baselineFile)) {
         throw new UsageError(`--gate needs a baseline at ${baselineFile}; run once without --gate, then: node bin/pi-eval.mjs baseline <run dir>`);
+      }
+      // Judge-graded suites are reported apart: a model grader never gates CI
+      // or the deterministic main score.
+      if (suite.judgeOnly) {
+        if (args.gate || args.baseline) throw new UsageError(`${suite.name} is judge-graded: it is reported apart from the deterministic suites and cannot gate`);
+        if (!args["judge-model"]) throw new UsageError(`${suite.name} is judge-graded: pass --judge-model <provider/model>`);
       }
       const runId = args["run-id"] ?? `${suite.name}-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}`;
       const outDir = path.resolve(args.out ?? path.join(REPO, "evals", "runs"));
@@ -292,7 +311,7 @@ async function run(argv) {
         availability: selfTest ? Object.fromEntries(models.map((m) => [m, { available: true, reason: "self-test" }])) : undefined,
         variants,
       });
-      const summary = summarize(results, meta);
+      const summary = summarize(results, { ...meta, judgeOnly: suite.judgeOnly });
       fs.writeFileSync(path.join(runDir, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
       const cmp = args.baseline || args.gate ? compare(loadSummary(baselineFile), summary, { tolerance, alpha }) : null;
       const md = markdownReport(summary, cmp, variantComparisons(summary, { tolerance, alpha }));
@@ -352,6 +371,7 @@ async function run(argv) {
     case "baseline": {
       const runDir = rest[0] ?? usage("baseline needs a run dir");
       const summary = loadSummary(runDir);
+      if (summary.judgeOnly) throw new UsageError("a judge-graded suite cannot have a baseline: it never gates");
       const to = args.to ?? path.join(REPO, "evals", "baselines", `${summary.suite}.json`);
       const base = toBaseline(summary);
       if (!Object.keys(base.models).length) throw new UsageError("run has no scored trials; refusing to write an empty baseline");

@@ -35,11 +35,8 @@ test("promptTokens trusts the last billed response, then estimates what followed
   // billed 155 (input + cache read + cache write + output) + 1 token for the tool result
   assert.equal(promptTokens(withUsage, 1_000), 156);
   assert.equal(promptTokens([msg("user", "abcd")], 1_000), 1_002, "no response yet: estimate plus overhead");
-  assert.equal(
-    promptTokens([msg("assistant", "a", { usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 } }), msg("user", "abcd")], 1_000),
-    1_002,
-    "an all-zero usage is ignored",
-  );
+  const allZero = [msg("assistant", "a", { usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 } }), msg("user", "abcd")];
+  assert.equal(promptTokens(allZero, 1_000), 1_000 + estimateTokens(allZero), "an all-zero usage is ignored");
 });
 
 test("lastUserIndex finds the newest user message", () => {
@@ -63,4 +60,23 @@ test("lastUserIndex and recentActivity tolerate an empty list", () => {
   // An index past the end simply reads the whole list (the caller passes the
   // list length when no user message was found).
   assert.equal(recentActivity([msg("user", "hi")], 99), "user: hi");
+});
+
+test("the boundary between ASCII and wide text is exactly 127", () => {
+  // U+007F (DEL) is still ASCII: one 3.6-char token. Anything above is wide.
+  assert.equal(estimateTokens([{ role: "user", content: "\u007f" }]), 1);
+  assert.equal(estimateTokens([{ role: "user", content: "é" }]), 2);
+  // Mixed text takes the per-code-point path, where the boundary is checked.
+  assert.equal(estimateTokens([{ role: "user", content: "é\u007f" }]), 1 + 2);
+});
+
+test("an assistant message without usage falls back to the estimate instead of throwing", () => {
+  const messages = [msg("assistant", "a"), msg("user", "abcd")];
+  assert.equal(promptTokens(messages, 0), estimateTokens(messages));
+});
+
+test("lastUserIndex finds a user message at index 0", () => {
+  assert.equal(lastUserIndex([msg("user", "hi")]), 0);
+  assert.equal(lastUserIndex([msg("system", "s"), msg("user", "u"), msg("assistant", "a")]), 1);
+  assert.equal(lastUserIndex([msg("system", "s")]), -1);
 });

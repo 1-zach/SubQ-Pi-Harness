@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,11 +20,13 @@ import {
   bashWriteTargets,
   decideEdit,
   extractPathArgs,
+  isAdditiveChange,
   isInsideWorkspace,
   READ_ONLY_TOOLS,
   withinScope,
 } from "./guards.ts";
-import { DEFAULT_CONFIRM_TIMEOUT_MS, loadHarnessSettings, readHarnessBlocks, resolveConfig } from "./config.ts";
+import { applyBashTimeout, resolveBashTimeoutSec } from "./runtime/bash-timeout.ts";
+import { DEFAULT_CONFIRM_TIMEOUT_MS, loadHarnessSettings, readHarnessBlock, readHarnessBlocks, resolveConfig } from "./config.ts";
 import { detectSandbox, parseSandbox, parseSandboxNetwork, sandboxCommand, sandboxStatus, sandboxWritable, type SandboxKind } from "./sandbox.ts";
 import { pruneToolResults, truncateToolResults, type ContextMessage } from "./context-edit.ts";
 import {
@@ -40,13 +42,24 @@ import {
 import { advisorModel, agentDirs, findAgentModel, findAgentPermission, listAgentPins, splitModelRef } from "./runtime/agents.ts";
 import { stopAllSubagents } from "./runtime/subagents.ts";
 import { spillToDir } from "./runtime/spill.ts";
+import { resolveContextMask } from "./runtime/context-mask.ts";
 import { StuckGuard } from "./runtime/stuck-guard.ts";
 import { anchorTail, RECITE_MARKER } from "./runtime/tail-anchor.ts";
 import { NOTES_MARKER, readAgentNotes } from "./runtime/agent-notes.ts";
+import { looksLikeTestCommand, retryNote } from "./runtime/flaky-rerun.ts";
+import { PLAN_MARKER, PlanMonitor } from "./runtime/plan-monitor.ts";
+import { importNote } from "./runtime/import-check.ts";
+import { runImpact } from "./runtime/impact.ts";
+import { compactionMode, maxResultChars, runRecallCompaction, summarizerModel } from "./runtime/compaction.ts";
+import { EditSyntaxGate, parseSyntaxCheckMode } from "./runtime/syntax-check.ts";
+import { isWatchdogFetch, resolveStallTimeoutSec, stallHosts, wrapFetch } from "./runtime/stall-watchdog.ts";
+import { ToolDiet } from "./runtime/tool-diet.ts";
 import { ExecutionLedger, LEDGER_MARKER, supersedeMessages, VERIFY_MARKER } from "./runtime/execution-ledger.ts";
 import { collectNestedAgentsNotes, nestedAgentsSection } from "./runtime/nested-agents.ts";
 import { blockReason, hookWarnings, NO_HOOKS, runHook, type HookConfig } from "./runtime/hooks.ts";
 import { classifyFailure, retryAfterMs, setCooldownUntil } from "./router/failover.ts";
+import { appendWithRotation } from "./router/log-file.ts";
+import { textTokens } from "./router/messages.ts";
 import { loadHealth, mergeHealth, saveHealth } from "./router/health-store.ts";
 import { recordUsage, snapTokensFromCost, snapUsageRecord } from "./runtime/usage.ts";
 import { describeMode, isModelAllowed, readSavedMode, validateModeSpec } from "./router/mode.ts";
@@ -77,7 +90,7 @@ const NESTED_USAGE_COUNTED_ELSEWHERE = new Set(["Agent", "get_subagent_result", 
 /** Savant prompts at least this large take a cross-process lease. */
 const LEASE_MIN_TOKENS = 500_000;
 /** Errors Pi retries (route() handles them); anything else ends the turn and is recorded here. */
-const RETRY_HANDLED = new Set(["rate_limit", "overloaded", "network", "overflow"]);
+const RETRY_HANDLED = new Set(["stall", "rate_limit", "overloaded", "network", "overflow"]);
 
 /** The default output-efficiency rules. */
 export const EFFICIENCY_PROMPT = [
@@ -86,6 +99,8 @@ export const EFFICIENCY_PROMPT = [
   "- Prefer one call that answers several questions over several small calls.",
   "- End a turn with code and the tests that prove it, not a plan.",
 ].join("\n");
+/** Added to the efficiency rules when read_many is registered: the fleet had the tool and never called it (0 calls in a day), reading through cat/sed in bash instead. */
+export const READ_MANY_EFFICIENCY_LINE = "- To read several files or a whole directory, call read_many once (numbered lines, one result) instead of cat/sed/head in bash.";
 
 export default function subqHarnessExtension(pi: ExtensionAPI) {
   const token = Symbol("subq-harness-activation");
@@ -117,12 +132,20 @@ export default function subqHarnessExtension(pi: ExtensionAPI) {
   const bashGuard = new CommandLoopGuard();
   const editGuard = new EditChurnGuard();
   const pendingBash = new Map<string, string>();
+  // Opt-in syntax check of every write/edit: off | warn | reject (subqHarness.syntaxCheck; PI_SUBQ_SYNTAX_CHECK wins).
+  const syntaxGate = new EditSyntaxGate(parseSyntaxCheckMode(process.env.PI_SUBQ_SYNTAX_CHECK));
+  // Opt-in tool diet: unused tools leave the declared set (subqHarness.toolDiet; PI_SUBQ_TOOL_DIET wins).
+  const toolDiet = new ToolDiet(pi);
   // Opt-in: PI_SUBQ_STUCK_GUARD=1 turns on the no-progress detector (A/B-able).
   const stuckGuard = process.env.PI_SUBQ_STUCK_GUARD === "1" ? new StuckGuard() : undefined;
   // Set when a compaction happens and the notes should be re-injected next request.
   let notesAfterCompaction = false;
+  // Opt-in plan monitor: notice a todo that stopped moving.
+  const planMonitor = process.env.PI_SUBQ_PLAN_MONITOR === "1" ? new PlanMonitor() : undefined;
+  let planReminder: string | undefined;
   // Opt-in output-efficiency rules (batch independent calls, read wide, never re-read).
   let efficiencyText: string | undefined;
+  let readManyOn = false;
   let efficiencyAfterCompaction = false;
   const EFFICIENCY_MARKER = "<!-- subq-efficiency -->";
   // Opt-in execution ledger: what was read/changed (with hashes) and which commands failed.
@@ -148,6 +171,8 @@ export default function subqHarnessExtension(pi: ExtensionAPI) {
   let verifyFailures = 0;
   /** Context editing (subqHarness.pruneToolResults, on unless disabled). */
   let pruneEnabled = true;
+  /** Which old results it clears (subqHarness.contextMask, PI_SUBQ_CONTEXT_MASK overrides; legacy by default). Set at session_start; the env form applies before it too. */
+  let contextMask = resolveContextMask(process.env.PI_SUBQ_CONTEXT_MASK, undefined);
   /** Opt-in OS sandbox for bash calls (subqHarness.sandbox / SUBQ_SANDBOX). */
   let sandboxKind: SandboxKind | undefined;
   /** True when a sandbox was asked for, even if no mechanism is installed. */
@@ -174,6 +199,45 @@ export default function subqHarnessExtension(pi: ExtensionAPI) {
       return "https://api.subq.ai/v1";
     }
   })();
+
+  // Stall watchdog (process-wide, on by default): a SubQ stream that sends only keepalives for
+  // subqHarness.stallTimeoutSec (90 s; PI_SUBQ_STALL_TIMEOUT wins, 0/off disables) is cut with an
+  // error Pi retries, and the stuck message prefix is escaped on the retry. The first activation
+  // in a process wraps the global fetch; later ones (subagents, /reload) only refresh the limits
+  // the wrapper reads on every request. See runtime/stall-watchdog.ts and docs/troubleshooting.md.
+  const stallLog = path.join(agentDir, "state", "stalls.jsonl");
+  const logStall = (entry: Record<string, unknown>) => {
+    try {
+      appendWithRotation(stallLog, `${JSON.stringify({ ts: new Date().toISOString(), ...entry, pid: process.pid })}\n`);
+    } catch {
+      // A full disk never breaks a request.
+    }
+  };
+  const stallBlock = readHarnessBlock(settingsFile);
+  const stallSec = resolveStallTimeoutSec(process.env.PI_SUBQ_STALL_TIMEOUT || stallBlock.stallTimeoutSec);
+  ps.stallWatch =
+    stallSec === undefined
+      ? undefined
+      : {
+          firstDataMs: stallSec * 1000,
+          gapMs: stallSec * 1000,
+          hosts: stallHosts(savantBaseUrl, stallBlock.stallHosts),
+          onStall: (info) => {
+            const { host, phase, waitedMs, limitMs, promptChars, model, n, prefix, escapes } = info;
+            logStall({ host, phase, waitedMs, limitMs, promptChars, model, n, prefix, escapes });
+            emit({ type: "guard", data: { tool: "stall-watchdog", reason: `stream on ${host} sent no data for ${Math.round(waitedMs / 1000)} s (${phase} phase); cut so Pi retries`, blocked: false } });
+          },
+          onEscape: (info) => {
+            const { host, n, prefix, level, promptChars, model } = info;
+            logStall({ host, phase: "escape", n, prefix, level, promptChars, model });
+            emit({ type: "guard", data: { tool: "stall-escape", reason: `stuck prefix ${prefix} (${n} messages) on ${host} escaped with a zero-width space (level ${level})`, blocked: false } });
+          },
+        };
+  if (ps.stallWatch && !ps.stallWatchInstalled) {
+    if (!isWatchdogFetch(globalThis.fetch)) globalThis.fetch = wrapFetch(globalThis.fetch, () => processState().stallWatch);
+    ps.stallWatchInstalled = true;
+  }
+
   const warmEnabled = (() => {
     try {
       return JSON.parse(fs.readFileSync(settingsFile, "utf8"))?.subqHarness?.warm !== false;
@@ -331,25 +395,28 @@ export default function subqHarnessExtension(pi: ExtensionAPI) {
     // a project that asked for a sandbox run unsandboxed).
     const settings = {
       subqHarness: readHarnessBlocks(settingsFile, ctx.isProjectTrusted() ? path.join(ctx.cwd, ".pi", "settings.json") : undefined) as {
-        pruneToolResults?: boolean; sandbox?: string; sandboxWritable?: string[]; sandboxNetwork?: unknown; verifyParallel?: unknown; efficiencyPrompt?: unknown;
+        pruneToolResults?: boolean; contextMask?: unknown; sandbox?: string; sandboxWritable?: string[]; sandboxNetwork?: unknown; verifyParallel?: unknown; efficiencyPrompt?: unknown; testCommand?: unknown; bashTimeoutSec?: unknown;
       },
     };
     pruneEnabled = settings.subqHarness?.pruneToolResults !== false;
+    contextMask = resolveContextMask(process.env.PI_SUBQ_CONTEXT_MASK, settings.subqHarness?.contextMask);
+    bashTimeoutSec = resolveBashTimeoutSec(process.env.PI_SUBQ_BASH_TIMEOUT ?? settings.subqHarness?.bashTimeoutSec);
+    syntaxGate.mode = parseSyntaxCheckMode(process.env.PI_SUBQ_SYNTAX_CHECK ?? (settings.subqHarness as Record<string, unknown>).syntaxCheck);
+    const toolDietSetting = (settings.subqHarness as Record<string, unknown>).toolDiet;
     const sandboxSetting = parseSandbox(process.env.SUBQ_SANDBOX ?? settings.subqHarness?.sandbox);
     ps.sandboxNetwork = parseSandboxNetwork(settings.subqHarness?.sandboxNetwork);
     // The env form is what an A/B varies (settings files are not pi arguments).
     const envEfficiency = process.env.PI_SUBQ_EFFICIENCY_PROMPT;
     const rawEfficiency = envEfficiency !== undefined ? (envEfficiency === "1" ? true : envEfficiency) : settings.subqHarness?.efficiencyPrompt;
-    // Default ON after the A/B (longctx-r2: -32% cost per task, same success;
-    // neutral on the edit smoke suite). Turn it off with false/"0"/"off".
-    const efficiencyOff = rawEfficiency === false || rawEfficiency === "0" || rawEfficiency === "off" || rawEfficiency === "";
-    efficiencyText = efficiencyOff
-      ? undefined
-      : rawEfficiency === undefined || rawEfficiency === true
-        ? EFFICIENCY_PROMPT
-        : typeof rawEfficiency === "string" && rawEfficiency.trim()
-          ? rawEfficiency.trim()
-          : EFFICIENCY_PROMPT;
+    // Opt-in: the first A/B looked like -32% cost, but a second one (44 trials
+    // per arm) was 40/44 vs 43/44 and +26% cost. Conflicting numbers are not a
+    // promotion, so it stays off until a bigger run settles it.
+    efficiencyText = rawEfficiency === true
+      ? (readManyOn ? `${EFFICIENCY_PROMPT}\n${READ_MANY_EFFICIENCY_LINE}` : EFFICIENCY_PROMPT)
+      : typeof rawEfficiency === "string" && rawEfficiency.trim() && !["0", "off", "false"].includes(rawEfficiency.trim())
+        ? rawEfficiency.trim()
+        : undefined;
+    ps.testCommand = typeof settings.subqHarness?.testCommand === "string" && settings.subqHarness.testCommand.trim() ? settings.subqHarness.testCommand.trim() : undefined;
     const verifyParallel = Number(settings.subqHarness?.verifyParallel);
     ps.verifyParallel = Number.isInteger(verifyParallel) && verifyParallel > 0 ? Math.min(16, verifyParallel) : 1;
     sandboxRequested = sandboxSetting !== "off";
@@ -376,6 +443,7 @@ export default function subqHarnessExtension(pi: ExtensionAPI) {
       // hook just because it is a separate activation of this extension.
       const childSettings = loadHarnessSettings(agentDir, ctx.cwd, ctx.isProjectTrusted());
       hookConfig = resolveConfig({ flags: {}, env: process.env, project: childSettings.project, global: childSettings.global }).hooks;
+      toolDiet.start(ctx, process.env.PI_SUBQ_TOOL_DIET, toolDietSetting, false);
       return;
     }
 
@@ -394,6 +462,8 @@ export default function subqHarnessExtension(pi: ExtensionAPI) {
 
     const { global, project, problems } = loadHarnessSettings(agentDir, ctx.cwd, ctx.isProjectTrusted());
     for (const problem of problems) ctx.ui.notify(`Settings ignored: ${problem}`, "warning");
+    // A typo must not silently turn an A/B arm into a second legacy arm.
+    if (contextMask.problem) ctx.ui.notify(`Context mask: ${contextMask.problem}`, "warning");
     const rosterProblem = rosterFileProblem(routerOpts.rosterFile);
     if (rosterProblem) ctx.ui.notify(`Roster ignored (using the default roster): ${rosterProblem}`, "warning");
     const config = resolveConfig({
@@ -453,15 +523,17 @@ export default function subqHarnessExtension(pi: ExtensionAPI) {
     telemetry = createTelemetry(() => {
       if (!hudEnabled || !rootCtx?.hasUI) return;
       try {
-        rootCtx.ui.setWidget("subq-hud", hudLines(telemetry!, { budgetLabel: budgetLabel(), turnsLabel: turnsLabel(), thinking: pi.getThinkingLevel?.(), contextWindow: hudContextWindow() }));
+        rootCtx.ui.setWidget("subq-hud", hudLines(telemetry!, { budgetLabel: budgetLabel(), turnsLabel: turnsLabel(), thinking: pi.getThinkingLevel?.(), contextWindow: hudContextWindow(), width: process.stdout.columns }));
       } catch {
         // UI gone (shutdown)
       }
     });
-    if (hudEnabled && ctx.hasUI) ctx.ui.setWidget("subq-hud", hudLines(telemetry, { budgetLabel: budgetLabel(), turnsLabel: turnsLabel(), contextWindow: hudContextWindow() }));
+    if (hudEnabled && ctx.hasUI) ctx.ui.setWidget("subq-hud", hudLines(telemetry, { budgetLabel: budgetLabel(), turnsLabel: turnsLabel(), contextWindow: hudContextWindow(), width: process.stdout.columns }));
     warnUnavailableModels(ctx);
     refresh(ctx);
     emit({ type: "mode" });
+    // Last, so the HUD shows its line; extensions registered their tools at load, before session_start.
+    toolDiet.start(ctx, process.env.PI_SUBQ_TOOL_DIET, toolDietSetting, true);
   });
 
   pi.on("session_shutdown", async (_event, ctx) => {
@@ -504,7 +576,29 @@ export default function subqHarnessExtension(pi: ExtensionAPI) {
         ].join("\n")
       : "";
 
+  // A bare `/word` that matches no command is not an error in Pi: it goes to the
+  // model as text, silently spending a turn on a typo. Say so and keep the turn.
+  // Paths ("/tmp/x") and prose ("/tmp is full") do not match and pass through.
+  pi.on("input", async (event, ctx) => {
+    if (event.source === "extension") return;
+    const name = /^\/([A-Za-z][\w-]*)$/.exec(event.text.trim())?.[1];
+    if (!name) return;
+    if (pi.getCommands().some((command) => command.name === name)) return;
+    ctx.ui.notify(`Unknown command /${name}: it was not sent to the model. /help lists the commands.`, "warning");
+    return { action: "handled" };
+  });
+
   pi.on("before_agent_start", async (event, ctx) => {
+    // Tools registered since session start (an MCP server that connected late) go on the diet too.
+    toolDiet.apply(ctx);
+    // Once per prompt (agent_start also fires for retries within one): a new
+    // prompt is a new task, so the churn and loop counts start over, in the
+    // root and in a child. A run an extension started with a custom message (a
+    // subagent's result, a reminder) continues the current task and keeps them.
+    if (event.messageType !== "custom") {
+      editGuard.reset();
+      bashGuard.reset();
+    }
     // Rules living in a subdirectory are invisible to Pi's upward loader.
     const nested = nestedAgentsSection(collectNestedAgentsNotes(ctx.cwd), { untrusted: !(ctx.isProjectTrusted?.() ?? false) });
     const efficiency = efficiencyText ? `## OUTPUT EFFICIENCY\n${efficiencyText}` : "";
@@ -540,6 +634,16 @@ export default function subqHarnessExtension(pi: ExtensionAPI) {
   // -------------------------------------------------------------------------
   pi.on("turn_end", async (event, ctx) => {
     if (role !== "root") return;
+    if (planMonitor) {
+      let todo = "";
+      try {
+        todo = fs.readFileSync(path.join(ctx.cwd, ".pi", "notes", "todo.md"), "utf8");
+      } catch {
+        todo = "";
+      }
+      const observed = planMonitor.observe(todo);
+      if (observed.reminder) planReminder = observed.reminder;
+    }
     ps.ledger.turns += 1;
     ps.ledger.addParentUsage((event as any).message?.usage);
     appendLedger();
@@ -592,7 +696,7 @@ export default function subqHarnessExtension(pi: ExtensionAPI) {
 
     const billed = Number(message.usage?.input ?? 0) + Number(message.usage?.cacheRead ?? 0) + Number(message.usage?.cacheWrite ?? 0);
     if (role === "root" && billed > 0) ps.lastPromptTokens = billed;
-    if (String(message.model ?? "").startsWith("subq-savant") && message.usage) {
+    if (String(message.model ?? "").startsWith("subq-savant") && message.usage) { // mutate-ignore: a missing usage records 0 tokens (below the warm minimum) and a ping for a non-Savant payload is never sent
       warmer.onResponse(warmerPromptTokens(message.usage));
     }
     if (message.usage?.cost && message.provider) {
@@ -602,7 +706,7 @@ export default function subqHarnessExtension(pi: ExtensionAPI) {
     return undefined;
   });
 
-  pi.on("tool_result", async (event: ToolResultEvent, ctx) => {
+  const afterToolResult = async (event: ToolResultEvent, ctx: ExtensionContext) => {
     if (role === "duplicate") return;
     // `details` is tool-specific and typed unknown by the host.
     const details = event.details as { gateAction?: unknown } | undefined;
@@ -624,6 +728,54 @@ export default function subqHarnessExtension(pi: ExtensionAPI) {
       bashGuard.recordResult(command, Boolean(event.isError));
       executionLedger?.bash(command, Boolean(event.isError));
       pendingBash.delete(event.toolCallId);
+      // A passing test run means the work converged: every file's churn count starts over.
+      if (!event.isError && looksLikeTestCommand(command)) editGuard.reset();
+      // Opt-in: one retry of a failed test command says flake or real failure.
+      if (event.isError && process.env.PI_SUBQ_FLAKY_RERUN === "1" && looksLikeTestCommand(command)) {
+        const again = spawnSync(process.env.SHELL && process.platform !== "win32" ? process.env.SHELL : "sh", ["-c", command], {
+          cwd: ctx.cwd,
+          encoding: "utf8",
+          timeout: 10 * 60_000,
+          maxBuffer: 32 * 1024 * 1024,
+        });
+        return {
+          content: [...(event.content ?? []), { type: "text" as const, text: retryNote(again.status) }],
+          isError: true,
+        };
+      }
+    }
+    if (process.env.PI_SUBQ_IMPORT_CHECK === "1" && !event.isError && (event.toolName === "write" || event.toolName === "edit")) {
+      const args = (event.input ?? {}) as Record<string, any>;
+      if (typeof args.path === "string") {
+        let text = "";
+        try {
+          text = fs.readFileSync(path.resolve(ctx.cwd, args.path), "utf8");
+        } catch {
+          text = "";
+        }
+        const note = text ? importNote(ctx.cwd, args.path, text) : "";
+        if (note) return { content: [...(event.content ?? []), { type: "text" as const, text: `\n${note}` }], isError: false };
+      }
+    }
+    if (process.env.PI_SUBQ_TEST_IMPACT === "1" && !event.isError && (event.toolName === "write" || event.toolName === "edit") && ps.testCommand) {
+      const args = (event.input ?? {}) as Record<string, any>;
+      if (typeof args.path === "string") {
+        const impact = runImpact({
+          root: ctx.cwd,
+          edited: args.path,
+          command: ps.testCommand,
+          exec: (command, cwd, timeoutMs) => {
+            const r = spawnSync(process.env.SHELL && process.platform !== "win32" ? process.env.SHELL : "sh", ["-c", command], { cwd, encoding: "utf8", timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024 });
+            return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+          },
+        });
+        if (impact) {
+          return {
+            content: [...(event.content ?? []), { type: "text" as const, text: `\n[test-impact] ${impact.files.length} affected test file(s), exit ${impact.code}\n${impact.tail}` }],
+            isError: Boolean(impact.code),
+          };
+        }
+      }
     }
     if (hookConfig.postToolUse.length) {
       const resultText = (event.content ?? []).map((c) => (c.type === "text" ? c.text : "")).join("\n").slice(0, 4_000);
@@ -641,7 +793,7 @@ export default function subqHarnessExtension(pi: ExtensionAPI) {
         stuckGuard.reset();
       }
     }
-    if (role !== "root") return;
+    if (role !== "root") return undefined;
     const nested = event.usage;
     if (nested && !NESTED_USAGE_COUNTED_ELSEWHERE.has(event.toolName) && costFromUsage(nested) > 0) {
       ps.ledger.addNestedUsage(nested);
@@ -649,6 +801,19 @@ export default function subqHarnessExtension(pi: ExtensionAPI) {
       refresh(ctx);
       emit({ type: "ledger" });
     }
+    return undefined;
+  };
+  // The syntax check runs first: an edit it reverts returns here, so the
+  // execution ledger, the import check and test impact never record it.
+  pi.on("tool_result", async (event: ToolResultEvent, ctx) => {
+    const checked = role === "duplicate" ? undefined : syntaxGate.afterResult(event, ctx.cwd);
+    if (!checked) return afterToolResult(event, ctx);
+    if ("revert" in checked) {
+      emit({ type: "guard", data: { tool: event.toolName, reason: checked.revert.slice(0, checked.revert.indexOf("\n")), blocked: true } });
+      return { content: [{ type: "text" as const, text: checked.revert }], isError: true };
+    }
+    const noted = { ...event, content: [...(event.content ?? []), { type: "text" as const, text: `\n${checked.note}` }] } as ToolResultEvent;
+    return { content: noted.content, ...(await afterToolResult(noted, ctx)) };
   });
 
   // Provider Retry-After → an exact cooldown for the model this session just
@@ -661,7 +826,7 @@ export default function subqHarnessExtension(pi: ExtensionAPI) {
     if (typeof id === "string") lastRequestModelId = id;
     if (role === "duplicate" || typeof id !== "string" || !id.startsWith("subq-savant")) return;
     warmer.onRequest(payload);
-    const estimate = Math.ceil(JSON.stringify(payload).length / 3.6);
+    const estimate = textTokens(JSON.stringify(payload));
     if (estimate >= LEASE_MIN_TOKENS) {
       const granted = await leases.acquire(leaseId, estimate);
       leaseHeld = true;
@@ -709,22 +874,68 @@ export default function subqHarnessExtension(pi: ExtensionAPI) {
     }
   });
 
+  // Opt-in recall compaction (subqHarness.compaction "recall"; PI_SUBQ_COMPACTION=recall|pi
+  // overrides it for A/B runs): the summary sees whole tool results within a budget, keeps a
+  // facts register and the user's own words (runtime/compaction.ts). Any failure falls back to Pi's.
+  pi.on("session_before_compact", async (event, ctx) => {
+    if (role === "duplicate") return undefined;
+    const projectSettings = ctx.isProjectTrusted?.() ? path.join(ctx.cwd, ".pi", "settings.json") : undefined;
+    if (compactionMode(process.env.PI_SUBQ_COMPACTION, readHarnessBlocks(settingsFile, projectSettings).compaction) !== "recall") return undefined;
+    const fallBack = (why: string) => {
+      const reason = `recall compaction fell back to Pi's summary: ${why}`;
+      emit({ type: "guard", data: { tool: "compaction", reason, blocked: false } });
+      if (role === "root") {
+        try {
+          ctx.ui.notify(reason, "warning"); // also lands in an RPC receipt, so an A/B can count fallbacks
+        } catch {
+          // UI gone
+        }
+      }
+      return undefined;
+    };
+    const model = summarizerModel(ctx.model, ctx.modelRegistry, (provider, id) => isModelAllowed(modeNow(Date.now()), provider, id));
+    if (!model) return fallBack("no summarizer model with credentials in this harness mode");
+    const outcome = await runRecallCompaction({ ...event, maxResultChars: maxResultChars(process.env.PI_SUBQ_COMPACTION_RESULT_CHARS) }, model, (m, request, options) =>
+      ctx.modelRegistry.complete(m, request, options),
+    );
+    if (!outcome.ok) return fallBack(outcome.why);
+    // Priced like any model call (price overrides) and counted once: Pi adds the returned usage
+    // to its session totals, the root ledger takes it as nested spend. A subagent never writes
+    // the ledger; its spend reaches the root through subagents:usage.
+    const usage = scaleUsageCost(outcome.compaction.usage, priceFactor(ps.priceOverrides, model.provider, model.id, Date.now()));
+    if (role === "root" && costFromUsage(usage) > 0) {
+      ps.ledger.addNestedUsage(usage);
+      appendLedger();
+      refresh(ctx);
+      emit({ type: "ledger" });
+    }
+    const { stats } = outcome;
+    emit({ type: "guard", data: { tool: "compaction", reason: `recall compaction by ${model.provider}/${model.id}: ${stats.messages} message(s), ${stats.capped} of ${stats.results} tool result(s) capped at ${stats.resultCap} chars`, blocked: false } });
+    return { compaction: { ...outcome.compaction, usage } };
+  });
+
   pi.on("agent_settled", async () => {
     releaseLease();
     if (role === "root") saveHealth(healthFile, ps.health, Date.now());
     if (role !== "duplicate") warmer.onSettled();
   });
 
-  /** Keep an oversized result's full text on disk (private, bounded) so truncation is lossless. */
+  /**
+   * Keep an oversized result's full text on disk (private, bounded) so truncation is lossless.
+   * One file per result (call id + text hash), reused on every later call: the marker, and so
+   * the cached prompt prefix, stays byte-identical.
+   */
   const spillToolResult = (text: string, message: ContextMessage): string | undefined =>
     spillToDir(path.join(agentDir, "state", "tool-results"), text, { toolName: message.toolName, toolCallId: message.toolCallId });
 
   // Context editing: bound what OLD tool results cost before every model call.
-  // Recent results, errors and user/assistant messages are never touched.
+  // Recent results, errors and user/assistant messages are never touched; the
+  // context mask decides which old results are cleared and when ("off" = none
+  // of this, like pruneToolResults: false).
   pi.on("context", async (event, ctx) => {
     let messages = event.messages;
-    if (pruneEnabled) {
-      const pruned = pruneToolResults(event.messages as ContextMessage[]);
+    if (pruneEnabled && contextMask.policy) {
+      const pruned = pruneToolResults(event.messages as ContextMessage[], contextMask.policy);
       const capped = truncateToolResults(pruned.messages, { spill: spillToolResult });
       messages = capped.messages as typeof event.messages;
       if (pruned.pruned > 0 || capped.truncated > 0) {
@@ -736,12 +947,12 @@ export default function subqHarnessExtension(pi: ExtensionAPI) {
         emit({ type: "guard", data: { tool: "context", reason: `context edit: ${parts.join(", ")} (saved ~${pruned.savedChars + capped.elidedChars} chars)`, blocked: false } });
       }
     }
-    if (tailAnchor) messages = anchorTail(messages, tailAnchor) as typeof event.messages;
-    if (recite) messages = anchorTail(messages, recite, { marker: RECITE_MARKER }) as typeof event.messages;
+    if (tailAnchor) messages = anchorTail(messages, tailAnchor, { append: true }) as typeof event.messages;
+    if (recite) messages = anchorTail(messages, recite, { marker: RECITE_MARKER, append: true }) as typeof event.messages;
     if (notesAfterCompaction) {
       notesAfterCompaction = false;
       const notes = readAgentNotes(ctx.cwd);
-      if (notes.text) messages = anchorTail(messages, notes.text, { marker: NOTES_MARKER }) as typeof event.messages;
+      if (notes.text) messages = anchorTail(messages, notes.text, { marker: NOTES_MARKER, append: true }) as typeof event.messages;
     }
     if (supersedeEnabled && executionLedger) {
       // A read result that a later edit made stale is worse than absent.
@@ -751,16 +962,20 @@ export default function subqHarnessExtension(pi: ExtensionAPI) {
     if (executionLedger) {
       const unverified = executionLedger.needsVerification();
       const text = unverified.length > 0 ? `VERIFICATION: ${unverified.slice(0, 6).join(", ")} changed after your last command. Run the tests before claiming done.` : "";
-      messages = anchorTail(messages, text, { marker: VERIFY_MARKER, remove: true }) as typeof event.messages;
+      messages = anchorTail(messages, text, { marker: VERIFY_MARKER, remove: true, append: true }) as typeof event.messages;
+    }
+    if (planReminder) {
+      messages = anchorTail(messages, planReminder, { marker: PLAN_MARKER, append: true }) as typeof event.messages;
+      planReminder = undefined;
     }
     if (efficiencyAfterCompaction && efficiencyText) {
       efficiencyAfterCompaction = false;
-      messages = anchorTail(messages, `## OUTPUT EFFICIENCY\n${efficiencyText}`, { marker: EFFICIENCY_MARKER }) as typeof event.messages;
+      messages = anchorTail(messages, `## OUTPUT EFFICIENCY\n${efficiencyText}`, { marker: EFFICIENCY_MARKER, append: true }) as typeof event.messages;
     }
     if (ledgerAfterCompaction && executionLedger) {
       ledgerAfterCompaction = false;
       const section = executionLedger.section();
-      if (section) messages = anchorTail(messages, section, { marker: LEDGER_MARKER }) as typeof event.messages;
+      if (section) messages = anchorTail(messages, section, { marker: LEDGER_MARKER, append: true }) as typeof event.messages;
     }
     return messages === event.messages ? undefined : { messages };
   });
@@ -768,11 +983,14 @@ export default function subqHarnessExtension(pi: ExtensionAPI) {
   // Blocked calls never produce a tool_result; drop their pending entries here.
   pi.on("tool_execution_end", async (event: ToolExecutionEndEvent) => {
     pendingBash.delete(event?.toolCallId);
+    syntaxGate.drop(event?.toolCallId);
   });
 
   // -------------------------------------------------------------------------
   // Guards (root and children)
   // -------------------------------------------------------------------------
+  // Set at session_start from settings/env; the default applies before the first session_start too.
+  let bashTimeoutSec: number | undefined = resolveBashTimeoutSec(process.env.PI_SUBQ_BASH_TIMEOUT);
   const block = (tool: string, reason: string) => {
     emit({ type: "guard", data: { tool, reason, blocked: true } });
     return { block: true as const, reason };
@@ -780,6 +998,8 @@ export default function subqHarnessExtension(pi: ExtensionAPI) {
 
   pi.on("tool_call", async (event, ctx) => {
     if (role === "duplicate") return undefined;
+    // A bash call without a timeout gets the default one, so a command that never returns cannot hold the turn.
+    applyBashTimeout(event.toolName, (event.input ?? {}) as Record<string, unknown>, bashTimeoutSec);
     const total = ps.ledger.total();
     if (total >= ps.capUsd) {
       return block(event.toolName, `CIRCUIT BREAKER: Session spend ($${total.toFixed(4)}) reached cap (${budgetLabel()}). Summarize the current state and stop; raise the cap with /budget.`);
@@ -927,7 +1147,7 @@ Directory: ${ctx.cwd}`);
       // Always wrapped, even when the command itself starts with bwrap: a
       // self-supplied bwrap profile could otherwise mount the tree writable and
       // escape the containment this is here to give.
-      if (role === "child" && agentScope.length > 0) {
+      if (role === "child" && agentScope.length > 0) { // mutate-ignore: with an empty scope withinScope is always true, so both operators make this block a no-op
         const outside = bashWriteTargets(command).filter((target) => !withinScope(ctx.cwd, target, agentScope));
         if (outside.length > 0) return block(toolName, `AGENT SCOPE: bash writes outside this agent's declared scope (${agentScope.join(", ")}): ${outside.slice(0, 3).join(", ")}`);
       }
@@ -950,11 +1170,12 @@ Directory: ${ctx.cwd}`);
       if (role === "child" && agentScope.length > 0 && !withinScope(ctx.cwd, target, agentScope)) {
         return block(toolName, `AGENT SCOPE: '${target}' is outside this agent's declared scope (${agentScope.join(", ")}).`);
       }
-      const decision = decideEdit(editGuard, target, { locked: lock, cwd: ctx.cwd, tool: toolName, lockLabel });
+      const decision = decideEdit(editGuard, target, { locked: lock, cwd: ctx.cwd, tool: toolName, lockLabel, additive: isAdditiveChange(toolName, input, ctx.cwd) });
       if (decision.churnBlocked) {
         signalCapabilityFailure(ctx, `'${target}' was edited ${editGuard.editCount(target)} times without converging`);
       }
       if (decision.block) return block(toolName, decision.block);
+      syntaxGate.beforeEdit(event.toolCallId, toolName, input, ctx.cwd);
       return undefined;
     }
 
@@ -977,7 +1198,7 @@ Directory: ${ctx.cwd}`);
       recordUsage(pi, snapUsageRecord(snapTokensFromCost(usd), charged, "snap tool"));
       emit({ type: "ledger" });
     },
-    snapOptions: () => ({ apiKey: subqKey(), timeoutMs: 120_000, maxRetries: 2 }),
+    snapOptions: () => ({ apiKey: subqKey(), timeoutMs: 120_000, maxRetries: 2, ...(routerOpts.snapEndpoint ? { endpoint: routerOpts.snapEndpoint } : {}) }),
     rankModels: async (ctx, task, signal) => {
       const ranked = await rankForTask(ctx, { rosterFile: routerOpts.rosterFile, snapKey: subqKey, floor: router?.floor() ?? routerOpts.floor, snapEndpoint: routerOpts.snapEndpoint }, task, signal);
       if (ranked.snapTokens > 0) recordUsage(pi, snapUsageRecord(ranked.snapTokens, ranked.snapUsd, "snap_route_task ranking"));
@@ -1003,8 +1224,12 @@ Directory: ${ctx.cwd}`);
   // Opt-in: read-only recall from the spilled full text of cleared results.
   if (process.env.PI_SUBQ_RECALL === "1") registerRecallTool(pi, agentDir);
 
-  // Opt-in wide read: one call, many files, numbered and capped.
-  if (process.env.PI_SUBQ_READ_MANY === "1") registerReadManyTool(pi);
+  // Wide read: one call, many files, numbered and capped. On by default after
+  // the 3-trial A/B (no case lost, -32% cost); PI_SUBQ_READ_MANY=0 disables it.
+  if (!["0", "false", "off"].includes((process.env.PI_SUBQ_READ_MANY ?? "").trim().toLowerCase())) {
+    registerReadManyTool(pi);
+    readManyOn = true;
+  }
 
   // Opt-in short-context delegation: only with a worker script configured.
   if (process.env.PI_SUBQ_DELEGATE === "1") {
@@ -1016,6 +1241,7 @@ Directory: ${ctx.cwd}`);
   registerVerifyTool(pi, (passed, ctx) => {
     if (passed) {
       verifyFailures = 0;
+      editGuard.reset(); // the work converged, as after a passing test command
       return;
     }
     verifyFailures += 1;

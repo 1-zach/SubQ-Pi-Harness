@@ -17,3 +17,13 @@ export function loadFactConsolidation() {
     .split("\n")
     .map((line) => JSON.parse(line));
 }
+
+/** The committed RepoQA subset: one repository, flattened, with a few needles. */
+export function loadRepoQA(name = "repoqa-nsq") {
+  return JSON.parse(fs.readFileSync(path.join(DATASETS_DIR, `${name}.json`), "utf8"));
+}
+
+/** The committed LoCoBench sample: small real projects, each with one task and its rubric. */
+export function loadLoCoBench(name = "locobench-small") {
+  return JSON.parse(fs.readFileSync(path.join(DATASETS_DIR, `${name}.json`), "utf8"));
+}

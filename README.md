@@ -90,7 +90,7 @@ restore the gate; the installer never adds or removes it.
 ## Tests
 
 ```bash
-cd packages/subq-harness && node --test --experimental-test-coverage --test-coverage-lines=97 --test-coverage-branches=87 test/*.test.ts
+node --test --experimental-test-coverage --test-coverage-lines=97 --test-coverage-branches=87 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage-harness.lcov packages/subq-harness/test/*.test.ts && node scripts/coverage-ratchet.mjs coverage-harness.lcov
 node --test install/test/*.test.mjs
 node --test bin/test/*.test.mjs
 node --test pots/test/*.test.mjs

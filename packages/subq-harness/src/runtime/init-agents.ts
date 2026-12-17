@@ -63,6 +63,28 @@ function countFiles(dir: string, cap = 5_000): number {
   return n;
 }
 
+/**
+ * The README's first prose line: the shortest honest answer to "what is this".
+ * Skips headings, badges, HTML and code fences; capped so one huge line cannot
+ * flood the draft.
+ */
+function readmeSummary(root: string): string {
+  for (const name of ["README.md", "README", "readme.md"]) {
+    let text: string;
+    try {
+      text = fs.readFileSync(path.join(root, name), "utf8");
+    } catch {
+      continue;
+    }
+    for (const raw of text.split("\n")) {
+      const line = raw.trim();
+      if (!line || /^(#|!\[|\[!\[|---|===|```|<)/.test(line)) continue;
+      return line.length > 200 ? `${line.slice(0, 197)}...` : line;
+    }
+  }
+  return "";
+}
+
 /** Build the draft for `root` (a directory). Reads only. */
 export function draftAgentsMd(root: string): AgentsDraft {
   const abs = path.resolve(root);
@@ -101,14 +123,16 @@ export function draftAgentsMd(root: string): AgentsDraft {
     "",
     "## What this is",
     "",
-    dirs.length
+    [readmeSummary(abs), dirs.length
       ? `Top-level directories: ${dirs
           .map((d) => {
             const n = countFiles(path.join(abs, d));
             return `\`${d}/\` (${n} file${n === 1 ? "" : "s"})`;
           })
           .join(", ")}.`
-      : "An empty or single-file directory.",
+      : "An empty or single-file directory."]
+      .filter(Boolean)
+      .join("\n\n"),
     "",
     "## Setup and the gate",
     "",

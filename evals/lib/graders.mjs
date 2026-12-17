@@ -248,7 +248,13 @@ export async function grade(spec, ctx) {
       return ok(pass, `expected ${spec.expected}±${spec.tolerance ?? 0}, got ${got}`);
     }
     case "set": {
-      const split = (v) => (Array.isArray(v) ? v : String(v).split(/[,;\n]+/)).map((x) => normalizeText(x, { caseSensitive: cs })).filter(Boolean);
+      // A list answer arrives as commas, semicolons, newlines, bullets,
+      // numbered items or "a and b": strip the marker, split on every
+      // separator, normalize each item.
+      const split = (v) =>
+        (Array.isArray(v) ? v : String(v).split(/[,;\n]+|\s+and\s+/i))
+          .map((x) => normalizeText(String(x).replace(/^\s*(?:[-*\u2022]|\d+[.)])\s+/, ""), { caseSensitive: cs }))
+          .filter(Boolean);
       const want = new Set(split(spec.expected));
       const got = new Set(split(answer));
       const hit = [...want].filter((x) => got.has(x)).length;
@@ -270,6 +276,27 @@ export async function grade(spec, ctx) {
       const cg = counts(got);
       const mode = spec.mode ?? "subset";
       let pass;
+      if (mode === "fuzzy") {
+        // Order-preserving overlap: a real agent inserts or drops steps, so
+        // require all expected steps (recall) and a bounded amount of noise.
+        const lcs = (a, b) => {
+          const row = Array.from({ length: b.length + 1 }, () => 0);
+          for (let i = 1; i <= a.length; i++) {
+            let prev = 0;
+            for (let j = 1; j <= b.length; j++) {
+              const keep = row[j];
+              row[j] = a[i - 1] === b[j - 1] ? prev + 1 : Math.max(row[j], row[j - 1]);
+              prev = keep;
+            }
+          }
+          return row[b.length];
+        };
+        const common = lcs(want, got);
+        const recall = want.length ? common / want.length : 1;
+        const precision = got.length ? common / got.length : 1;
+        pass = recall >= (spec.minRecall ?? 1) && precision >= (spec.minPrecision ?? 0.5);
+        return ok(pass, `trajectory fuzzy: lcs ${common}, recall ${recall.toFixed(2)}, precision ${precision.toFixed(2)}`, recall);
+      }
       if (mode === "strict") pass = want.length === got.length && want.every((x, i) => x === got[i]);
       else if (mode === "unordered") pass = cw.size === cg.size && [...cw].every(([k, n]) => cg.get(k) === n);
       else if (mode === "superset") pass = [...cg].every(([k, n]) => (cw.get(k) ?? 0) >= n);

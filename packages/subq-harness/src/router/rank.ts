@@ -115,6 +115,13 @@ export function rankCandidates(input: RankInput): RankResult {
       turns: input.turns,
       warm: input.warmKey === candidate.key,
     });
+    // A catalog price that is not a finite non-negative number (a typo in the
+    // provider config: a string, a missing field) would poison the ordering and
+    // slip past the budget check, where NaN compares false.
+    if (!Number.isFinite(attemptUsd) || attemptUsd < 0) {
+      drop(`unpriceable: the catalog prices give ${attemptUsd} for one attempt`);
+      continue;
+    }
     const cooling = coolingUntil(input.cooldowns, candidate.provider, candidate.modelId, input.now);
     if (cooling !== undefined) {
       dropped.push({ key: candidate.key, reason: `cooling down for ${Math.ceil((cooling - input.now) / 1000)}s`, attemptUsd });

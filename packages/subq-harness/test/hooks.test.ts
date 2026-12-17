@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { loadHarnessSettings, resolveConfig } from "../src/config.ts";
-import { blockReason, hookWarnings, HOOK_TIMEOUT_MS, MAX_HOOKS, mergeHooks, parseHooks, runHook } from "../src/runtime/hooks.ts";
+import { blockReason, hookWarnings, HOOK_TIMEOUT_MS, MAX_HOOKS, mergeHooks, OUTPUT_LIMIT, parseHooks, runHook } from "../src/runtime/hooks.ts";
 
 function echoScript(t: any) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hooks-"));
@@ -30,6 +30,7 @@ test("parseHooks keeps real commands, accepts one string, ignores junk and caps"
   const many = parseHooks({ preToolUse: Array.from({ length: MAX_HOOKS + 5 }, (_, i) => `cmd${i}`) });
   assert.equal(many.preToolUse.length, MAX_HOOKS);
   assert.deepEqual(parseHooks(undefined), { preToolUse: [], postToolUse: [], preCompact: [], postCompact: [] });
+  assert.deepEqual(parseHooks(null), { preToolUse: [], postToolUse: [], preCompact: [], postCompact: [] });
   assert.deepEqual(parseHooks(["not", "an", "object"]), { preToolUse: [], postToolUse: [], preCompact: [], postCompact: [] });
 });
 
@@ -46,6 +47,15 @@ test("runHook passes the payload on stdin and the tool in the environment", (t) 
   assert.equal(outcome.code, 0);
   assert.equal(outcome.stdout.trim(), "bash:bash:x.ts");
   assert.equal(outcome.timedOut, false);
+});
+
+test("output exactly at the limit is kept whole", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hooks-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const script = path.join(dir, "big.cjs");
+  fs.writeFileSync(script, `process.stdout.write("x".repeat(${OUTPUT_LIMIT}));\n`);
+  const outcome = runHook(`"${process.execPath}" "${script}"`, {}, { cwd: os.tmpdir() });
+  assert.equal(outcome.stdout, "x".repeat(OUTPUT_LIMIT), "the ellipsis only appears past the limit");
 });
 
 test("runHook reports a non-zero exit and its stderr", (t) => {

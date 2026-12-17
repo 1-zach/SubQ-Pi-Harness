@@ -29,7 +29,7 @@ const CATASTROPHIC: Array<[string, RegExp]> = [
   ["writes raw to a block device", />{1,2}\s*\/dev\/(?:sd|hd|vd|nvme|mmcblk|disk)\w*/i],
   ["wipes a device signature", /\bwipefs\b/i],
   ["deletes a filesystem tree from the root", /\bfind\s+(?:\/+(?:\.\/?)*|~\/?|\$\{?HOME\}?\/?)(?=\s)[^;&|]*(?:-delete\b|-exec\s+rm\b)/i],
-  ["shuts the machine down", /(?:^|[;&|]\s*)(?:sudo\s+)?(?:\S*\/)?(?:shutdown|reboot|halt|poweroff)\b|\bsystemctl\s+(?:-\S+\s+)*(?:poweroff|reboot|halt)\b|\binit\s+0\b|\bStop-Computer\b|\bRestart-Computer\b/i],
+  ["shuts the machine down", /(?:^|[;&|])\s*(?:sudo\s+)?(?:\S*\/)?(?:shutdown|reboot|halt|poweroff)\b|\bsystemctl\s+(?:-\S+\s+)*(?:poweroff|reboot|halt)\b|\binit\s+0\b|\bStop-Computer\b|\bRestart-Computer\b/i],
   ["fork bomb", /:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/],
 ];
 
@@ -39,6 +39,26 @@ const CATASTROPHIC: Array<[string, RegExp]> = [
  * wrapper dropped, `env VAR=...` dropped and quotes removed. A gate that only
  * reads the literal text misses `bash -c "rm -rf /"` and `ma''in`.
  */
+const ANSI_C_SIMPLE: Record<string, string> = { n: "\n", t: "\t", r: "\r", a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", v: "\v", "\\": "\\", "'": "'", '"': '"' };
+
+/**
+ * Decode the escapes bash reads inside `$'...'` (ANSI-C quoting): hex
+ * (`\x67`), unicode (`\u0067`, `\U00000067`), octal (`\147`) and the
+ * one-letter escapes. Anything else keeps its letter, as bash does.
+ */
+export function ansiCUnescape(body: string): string {
+  return body.replace(/\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|.)/g, (_whole, esc: string) => {
+    const head = esc[0]!;
+    if (head === "x" || head === "u" || head === "U") {
+      const code = parseInt(esc.slice(1), 16);
+      // An out-of-range code point would throw; keep the text instead.
+      return code <= 0x10ffff ? String.fromCodePoint(code) : esc;
+    }
+    if (head >= "0" && head <= "7") return String.fromCharCode(parseInt(esc, 8) & 0xff);
+    return ANSI_C_SIMPLE[esc] ?? esc;
+  });
+}
+
 /** Remove shell comments only where the shell would: outside quotes. */
 export function stripShellComments(command: string): string {
   let out = "";
@@ -71,6 +91,7 @@ export function shellVariants(command: string): string[] {
   const withoutComment = stripShellComments(command);
   const substituted = substitute(withoutComment);
   const flat = substitute(substituted)
+    .replace(/\$'((?:[^'\\]|\\.)*)'/g, (_, body: string) => ansiCUnescape(body))
     .replace(/\$\(([^()]*)\)/g, " $1 ")
     .replace(/`([^`]*)`/g, " $1 ")
     .replace(/\b(?:bash|sh|zsh|dash|ksh|pwsh|powershell)\s+-c\s+/gi, " ")
@@ -79,7 +100,23 @@ export function shellVariants(command: string): string[] {
     .replace(/(?<![\w.])env\s+(?:\S+=\S+\s+)*/gi, " ")
     .replace(/[()]/g, " ")
     .replace(/['"]/g, "");
-  return [...new Set([withoutComment, substituted, flat])];
+  // The shell also removes backslashes, splits on unquoted $IFS and turns
+  // `{a,b}` into words before it looks anything up: `git pus\h` is `git push`
+  // and `rm -rf ${IFS}/` is `rm -rf /`.
+  const unescaped = flat.replace(/\\(.)/g, "$1").replace(/\$\{?IFS\}?/g, " ");
+  // printf and `echo -e` decode escapes before the shell runs their output:
+  // printf '\162\155 -rf /' | bash reaches the root with an obfuscated name.
+  const printfDecoded = flat.replace(/\b(?:printf|echo\s+-e)\s+([^|;&\n]*)/g, (_m, args: string) => ` ${ansiCUnescape(args)} `);
+  const braces = (text: string) => {
+    let out = text;
+    for (let i = 0; i < 3; i++) {
+      const next = out.replace(/\{([^{}]*)\}/g, (_, body: string) => body.split(",").join(" "));
+      if (next === out) break;
+      out = next;
+    }
+    return out;
+  };
+  return [...new Set([withoutComment, substituted, flat, unescaped, printfDecoded, braces(unescaped), braces(printfDecoded)])];
 }
 
 /**
@@ -98,7 +135,7 @@ const RISKY: Array<[string, RegExp]> = [
   // Case-sensitive: `git branch -d` only deletes a MERGED branch, `-D` discards work.
   ["discards git history or work", /\bgit\s+branch\b[^;&|]*\s-[a-zA-Z]*D[a-zA-Z]*\b/],
   ["recursive delete", /\brm\b[^;&|]*(?:-[a-z]*r|--recursive)|\bfind\b\s+(?:\/|~|\$HOME|\$\{HOME\})[^;&|]*(?:-delete\b|-exec\s+rm\b)|\brmdir\s+\/s\b|\bdel\s+\/[sq]\b|\bRemove-Item\b[^;&|]*-Recurse/i],
-  ["runs remote code", /\b(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^;&|]*(?:\|\s*(?:sudo\s+)?(?:env\s+)?(?:\/bin\/)?(?:sh|bash|zsh|dash|ksh|iex|Invoke-Expression|python3?|node|pwsh|powershell|perl|ruby)\b|\s-o\s+\S+[^;&|]*[;&|]+[^;&|]*\b(?:sh|bash|zsh|dash|perl|ruby)\b)|\b(?:bash|sh|zsh|dash)\s+<\(|\b(?:bash|sh|zsh|dash)\s+-c\b[^;&|]*\b(?:curl|wget)\b/i],
+  ["runs remote code", /\b(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^;&|]*(?:\|\s*(?:sudo\s+)?(?:env\s+)?(?:\/bin\/)?(?:sh|bash|zsh|dash|ksh|iex|Invoke-Expression|python3?|node|pwsh|powershell|perl|ruby)\b|\s-o\s+\S+[^;&|]*[;&|]+[^;&|]*\b(?:sh|bash|zsh|dash|perl|ruby)\b)|\b(?:bash|sh|zsh|dash)\s+<\(|\b(?:bash|sh|zsh|dash)\s+-c\b[^;&|]*\b(?:curl|wget)\b|\b(?:base64|xxd|uudecode|openssl\s+base64)\b[^;&|]*(?:-d|--decode|-r)\b[^;&|]*\|\s*(?:sudo\s+)?(?:env\s+)?(?:\/bin\/)?(?:sh|bash|zsh|dash|ksh|python3?|node|perl|ruby)\b/i],
   ["changes permissions or ownership", /\bchmod\s+(?:-R\s+)?(?:777|a\+rwx)\b|\bchmod\s+-R\b|\bchown\s+-R\b|\bicacls\b[^;&|]*\/grant/i],
   ["elevates privileges", /(?:^|[;&|]\s*)sudo\b|\brunas\b|-Verb\s+RunAs\b/i],
   ["touches secrets", /(?:^|[\s"'=/\\])(?:\.env(?:\.[\w.-]+)?|id_(?:rsa|ed25519|ecdsa)|\.ssh[\\/]|auth\.json|credentials(?:\.json)?|\.npmrc|\.pypirc|[\w-]+\.(?:pem|key|p12|pfx))(?:\s|$|["'])/i],
@@ -153,7 +190,9 @@ function rootish(target: string, homeDir = os.homedir()): boolean {
   if (homeDir && (t === homeDir || t === homeDir + "/" || t === homeDir + "\\")) return true;
   if (/^[A-Za-z]:[\\/]?$/.test(t)) return true;
   const normalized = t.replace(/\\/g, "/");
-  if (!normalized.startsWith("/")) return false;
+  // A drive path is the Windows spelling of `/`, so it collapses the same way.
+  const drive = /^[A-Za-z]:\//.test(normalized);
+  if (!normalized.startsWith("/") && !drive) return false;
   // `//`, `/.`, `/usr/..` and `~/../..` all name `/`.
   const parts: string[] = [];
   for (const part of normalized.split("/")) {
@@ -161,7 +200,7 @@ function rootish(target: string, homeDir = os.homedir()): boolean {
     if (part === "..") parts.pop();
     else parts.push(part);
   }
-  return parts.length === 0;
+  return parts.length === 0 || (drive && parts.length === 1 && /^[A-Za-z]:$/.test(parts[0] ?? ""));
 }
 
 export function catastrophicReason(command: string): string | undefined {
@@ -184,9 +223,8 @@ export const NEVER_ALLOWED: readonly string[] = ["force push"];
  * Unknown labels and labels in NEVER_ALLOWED are dropped. undefined = not configured.
  */
 export function parseRiskAllow(value: unknown): string[] | undefined {
-  if (value === undefined || value === null || value === "") return undefined;
   const items = Array.isArray(value) ? value : typeof value === "string" ? value.split(",") : undefined;
-  if (!items) return undefined;
+  if (items === undefined || value === "") return undefined;
   const wanted = items.map((v) => String(v).trim()).filter(Boolean);
   return RISK_LABELS.filter((label) => wanted.includes(label) && !NEVER_ALLOWED.includes(label));
 }

@@ -176,7 +176,7 @@ export function normalizeSuite(raw, baseDir = process.cwd(), { params = {}, seed
     if (seen.has(c.id)) throw new SuiteError(`duplicate case id ${c.id}`);
     seen.add(c.id);
   }
-  return { name: raw.name, description: raw.description ?? "", defaults, cases };
+  return { name: raw.name, description: raw.description ?? "", judgeOnly: Boolean(raw.judgeOnly), defaults, cases };
 }
 
 /** --filter accepts a regex over id, or tag:<name> (repeatable, comma-separated = OR). */

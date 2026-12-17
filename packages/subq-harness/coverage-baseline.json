@@ -1,0 +1,236 @@
+{
+  "files": {
+    "packages/subq-harness/src/commands.ts": {
+      "hit": 604,
+      "found": 618
+    },
+    "packages/subq-harness/src/config.ts": {
+      "hit": 257,
+      "found": 257
+    },
+    "packages/subq-harness/src/context-edit.ts": {
+      "hit": 191,
+      "found": 191
+    },
+    "packages/subq-harness/src/guards.ts": {
+      "hit": 398,
+      "found": 398
+    },
+    "packages/subq-harness/src/index.ts": {
+      "hit": 1234,
+      "found": 1271
+    },
+    "packages/subq-harness/src/ledger.ts": {
+      "hit": 94,
+      "found": 94
+    },
+    "packages/subq-harness/src/risk.ts": {
+      "hit": 386,
+      "found": 386
+    },
+    "packages/subq-harness/src/router/cost.ts": {
+      "hit": 88,
+      "found": 88
+    },
+    "packages/subq-harness/src/router/engine.ts": {
+      "hit": 351,
+      "found": 353
+    },
+    "packages/subq-harness/src/router/failover.ts": {
+      "hit": 135,
+      "found": 135
+    },
+    "packages/subq-harness/src/router/health-store.ts": {
+      "hit": 60,
+      "found": 62
+    },
+    "packages/subq-harness/src/router/hints.ts": {
+      "hit": 100,
+      "found": 102
+    },
+    "packages/subq-harness/src/router/log-file.ts": {
+      "hit": 48,
+      "found": 48
+    },
+    "packages/subq-harness/src/router/messages.ts": {
+      "hit": 106,
+      "found": 106
+    },
+    "packages/subq-harness/src/router/mode.ts": {
+      "hit": 170,
+      "found": 170
+    },
+    "packages/subq-harness/src/router/presets.ts": {
+      "hit": 80,
+      "found": 80
+    },
+    "packages/subq-harness/src/router/pricing.ts": {
+      "hit": 94,
+      "found": 94
+    },
+    "packages/subq-harness/src/router/rank.ts": {
+      "hit": 155,
+      "found": 155
+    },
+    "packages/subq-harness/src/router/register.ts": {
+      "hit": 342,
+      "found": 345
+    },
+    "packages/subq-harness/src/router/roster.ts": {
+      "hit": 175,
+      "found": 175
+    },
+    "packages/subq-harness/src/router/scoring.ts": {
+      "hit": 132,
+      "found": 132
+    },
+    "packages/subq-harness/src/runtime/agent-notes.ts": {
+      "hit": 54,
+      "found": 54
+    },
+    "packages/subq-harness/src/runtime/agents.ts": {
+      "hit": 153,
+      "found": 159
+    },
+    "packages/subq-harness/src/runtime/bash-timeout.ts": {
+      "hit": 32,
+      "found": 32
+    },
+    "packages/subq-harness/src/runtime/compaction.ts": {
+      "hit": 509,
+      "found": 509
+    },
+    "packages/subq-harness/src/runtime/context-mask.ts": {
+      "hit": 129,
+      "found": 129
+    },
+    "packages/subq-harness/src/runtime/execution-ledger.ts": {
+      "hit": 158,
+      "found": 158
+    },
+    "packages/subq-harness/src/runtime/flaky-rerun.ts": {
+      "hit": 19,
+      "found": 19
+    },
+    "packages/subq-harness/src/runtime/hooks.ts": {
+      "hit": 109,
+      "found": 109
+    },
+    "packages/subq-harness/src/runtime/impact.ts": {
+      "hit": 93,
+      "found": 97
+    },
+    "packages/subq-harness/src/runtime/import-check.ts": {
+      "hit": 83,
+      "found": 83
+    },
+    "packages/subq-harness/src/runtime/init-agents.ts": {
+      "hit": 158,
+      "found": 163
+    },
+    "packages/subq-harness/src/runtime/nested-agents.ts": {
+      "hit": 89,
+      "found": 89
+    },
+    "packages/subq-harness/src/runtime/plan-monitor.ts": {
+      "hit": 63,
+      "found": 63
+    },
+    "packages/subq-harness/src/runtime/process-state.ts": {
+      "hit": 174,
+      "found": 174
+    },
+    "packages/subq-harness/src/runtime/real-path.ts": {
+      "hit": 22,
+      "found": 22
+    },
+    "packages/subq-harness/src/runtime/recall.ts": {
+      "hit": 104,
+      "found": 107
+    },
+    "packages/subq-harness/src/runtime/spill.ts": {
+      "hit": 67,
+      "found": 69
+    },
+    "packages/subq-harness/src/runtime/stall-watchdog.ts": {
+      "hit": 450,
+      "found": 450
+    },
+    "packages/subq-harness/src/runtime/stuck-guard.ts": {
+      "hit": 112,
+      "found": 112
+    },
+    "packages/subq-harness/src/runtime/subagents.ts": {
+      "hit": 39,
+      "found": 39
+    },
+    "packages/subq-harness/src/runtime/syntax-check.ts": {
+      "hit": 566,
+      "found": 566
+    },
+    "packages/subq-harness/src/runtime/tail-anchor.ts": {
+      "hit": 69,
+      "found": 70
+    },
+    "packages/subq-harness/src/runtime/tool-diet.ts": {
+      "hit": 405,
+      "found": 405
+    },
+    "packages/subq-harness/src/runtime/usage.ts": {
+      "hit": 42,
+      "found": 42
+    },
+    "packages/subq-harness/src/sandbox.ts": {
+      "hit": 105,
+      "found": 105
+    },
+    "packages/subq-harness/src/savant/lease.ts": {
+      "hit": 168,
+      "found": 170
+    },
+    "packages/subq-harness/src/savant/warmer.ts": {
+      "hit": 146,
+      "found": 150
+    },
+    "packages/subq-harness/src/snap.ts": {
+      "hit": 223,
+      "found": 228
+    },
+    "packages/subq-harness/src/tools/delegate-brief.ts": {
+      "hit": 90,
+      "found": 92
+    },
+    "packages/subq-harness/src/tools/delegate.ts": {
+      "hit": 199,
+      "found": 203
+    },
+    "packages/subq-harness/src/tools/read-many.ts": {
+      "hit": 157,
+      "found": 169
+    },
+    "packages/subq-harness/src/tools/recall.ts": {
+      "hit": 41,
+      "found": 41
+    },
+    "packages/subq-harness/src/tools/snap-tools.ts": {
+      "hit": 320,
+      "found": 325
+    },
+    "packages/subq-harness/src/tools/verify.ts": {
+      "hit": 66,
+      "found": 66
+    },
+    "packages/subq-harness/src/ui/telemetry.ts": {
+      "hit": 194,
+      "found": 194
+    },
+    "packages/subq-harness/src/ui/web-panel.ts": {
+      "hit": 276,
+      "found": 285
+    },
+    "packages/subq-harness/src/verify-core.ts": {
+      "hit": 165,
+      "found": 178
+    }
+  }
+}

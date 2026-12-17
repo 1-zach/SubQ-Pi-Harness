@@ -1,0 +1,22 @@
+{
+  "suite": "repoqa",
+  "runId": "repoqa-oracle",
+  "gitSha": "ee9f83b",
+  "createdAt": "2026-12-16T20:43:58.456Z",
+  "models": {
+    "oracle/oracle": {
+      "passRate": 1,
+      "scored": 1,
+      "passed": 1,
+      "costUsd": 0,
+      "costPerPass": 0,
+      "cases": {
+        "r2-repoqa-32K-d50-repo-s4242r0": {
+          "n": 1,
+          "passRate": 1
+        }
+      },
+      "effectiveContextTokens": 65536
+    }
+  }
+}

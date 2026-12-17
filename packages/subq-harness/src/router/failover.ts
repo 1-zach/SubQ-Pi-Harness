@@ -7,9 +7,13 @@
 // the next routing decision.
 // ---------------------------------------------------------------------------
 
-export type FailureKind = "rate_limit" | "overloaded" | "network" | "overflow" | "quota" | "auth" | "bad_request" | "unknown";
+export type FailureKind = "stall" | "rate_limit" | "overloaded" | "network" | "overflow" | "quota" | "auth" | "bad_request" | "unknown";
 
 const PATTERNS: Array<[FailureKind, RegExp]> = [
+  // The harness stall watchdog's own wording (runtime/stall-watchdog.ts). First, because the
+  // message quotes seconds: "no data in 503 s" must not read as an overload, nor "401 s" as auth,
+  // and it also says "timed out" (network).
+  ["stall", /stream stalled|stall watchdog/i],
   ["quota", /insufficient_quota|quota exceeded|out of budget|billing|usage limit|available balance|credit balance/i],
   ["auth", /\b401\b|\b403\b|unauthori[sz]ed|forbidden|invalid api key|invalid x-api-key|authentication|no api key|missing .*key/i],
   ["overflow", /context.?length|context window|too many tokens|prompt is too long|maximum context|input is too long|exceeds the context/i],
@@ -29,6 +33,8 @@ export function classifyFailure(errorMessage: string | undefined): FailureKind {
 
 /** Base cooldown per failure kind, in ms. Repeated failures double it. */
 const BASE_COOLDOWN_MS: Record<FailureKind, number> = {
+  // Only from a model's second stall in a row (the first retries it at once): see engine.ts.
+  stall: 60_000,
   rate_limit: 60_000,
   overloaded: 60_000,
   network: 30_000,

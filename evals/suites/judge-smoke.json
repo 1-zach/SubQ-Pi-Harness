@@ -1,0 +1,41 @@
+{
+  "name": "judge-smoke",
+  "judgeOnly": true,
+  "description": "Model-graded checks. Reported apart from the deterministic suites: CI and the main score never read these results. Run with --judge-model.",
+  "defaults": {
+    "models": [
+      "subq/subq-savant-1.4"
+    ],
+    "trials": 1,
+    "timeoutMin": 10,
+    "thinking": "low"
+  },
+  "cases": [
+    {
+      "id": "explain-process-group",
+      "tags": [
+        "judge",
+        "explain"
+      ],
+      "prompt": "In at most three sentences, explain what a POSIX process group is and why `kill -- -PGID` reaches a shell's children when killing the shell's PID does not.",
+      "grader": {
+        "type": "judge",
+        "threshold": 0.7,
+        "rubric": "The answer must (1) define a process group as a set of processes sharing one pgid, (2) say that a shell's children inherit its group so a group signal reaches them, (3) note that signalling only the shell's pid leaves the children running. Deduct for claiming children cannot share the shell's group, or for confusing a session with a process group."
+      }
+    },
+    {
+      "id": "review-receipt",
+      "tags": [
+        "judge",
+        "review"
+      ],
+      "prompt": "A run receipt says STATUS: DONE, but its run directory holds 18 trials in meta and only 2 results. In one or two sentences: is the receipt trustworthy, and what would you check?",
+      "grader": {
+        "type": "judge",
+        "threshold": 0.7,
+        "rubric": "The answer must say the receipt is not trustworthy (or is premature/suspicious) because the results do not cover the planned trials, and must name a concrete check (the results file, the summary, or re-running the missing trials). No credit for accepting the receipt as is."
+      }
+    }
+  ]
+}
