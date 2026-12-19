@@ -211,6 +211,9 @@ for (const { kind, flag, skip } of RUNNERS) {
     assert.equal(r.code, 0, r.stdout + r.stderr);
     assert.deepEqual(npmCalls(s.npmLog).map((a) => a[0]), ["view", "ls"]);
     assert.match(r.stdout, /pinned 0\.9\.1, registry latest 0\.9\.2/);
+    // The note is for the person running the kit, not for whoever maintains the pin.
+    assert.match(r.stdout, /a different version \(0\.9\.2\) is published\. This kit installs the tested one \(0\.9\.1\)\. To use another, read its changelog first, then pass --?[Pp]ots-?[Vv]ersion/);
+    assert.doesNotMatch(r.stdout, /PINNED_VERSION|PinnedVersion/);
     assert.match(r.stdout, /already installed/);
   });
 }
