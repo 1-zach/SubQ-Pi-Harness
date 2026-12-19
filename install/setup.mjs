@@ -66,14 +66,14 @@ export const KEY_PROVIDERS = Object.freeze([
     label: "SubQ",
     env: "SUBQ_API_KEY",
     required: true,
-    why: "required: SubQ Snap ranks every request, and SubQ Savant is the 4M-token model",
+    why: "required: SubQ Snap ranks every request; Savant is the 4M-token model",
   },
   {
     id: "anthropic",
     label: "Anthropic",
     env: "ANTHROPIC_API_KEY",
     required: false,
-    why: "optional: the Claude models (Haiku, Sonnet, Opus, Fable) in the router roster",
+    why: "optional: the Claude models (Haiku, Sonnet, Opus, Fable)",
   },
   {
     id: "deepinfra",
@@ -173,13 +173,14 @@ export function isInside(child, parent) {
 const readJsonFile = (file) => {
   let text;
   try {
-    text = fs.readFileSync(file, "utf8");
+    // A byte-order mark (some Windows editors and PowerShell 5.1 add one) is not part of the JSON.
+    text = fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "");
   } catch {
     return undefined;
   }
+  if (!text.trim()) return undefined; // an empty file holds nothing yet, and merge-config reads it that way too
   try {
-    // A byte-order mark (some Windows editors and PowerShell 5.1 add one) is not part of the JSON.
-    const value = JSON.parse(text.replace(/^\uFEFF/, ""));
+    const value = JSON.parse(text);
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("not a JSON object");
     return value;
   } catch (error) {
@@ -331,9 +332,11 @@ export function wrapText(text, { width = 78, first = "", rest = "" } = {}) {
 
 // On Windows, commands go through the shell so npm-style .cmd shims resolve; a
 // command line that must not be read by cmd.exe (a PowerShell pipe) passes shell: false.
-const defaultRun = (cmd, args, { interactive = false, shell = process.platform === "win32", env } = {}) =>
+// `capture` keeps what the command printed on stderr, for a message that says why it failed.
+const defaultRun = (cmd, args, { interactive = false, capture = false, shell = process.platform === "win32", env } = {}) =>
   spawnSync(shell && /\s/.test(cmd) ? `"${cmd}"` : cmd, args, {
-    stdio: interactive ? "inherit" : "ignore",
+    stdio: interactive ? "inherit" : capture ? ["ignore", "ignore", "pipe"] : "ignore",
+    encoding: "utf8",
     shell,
     env,
     windowsHide: !interactive,
@@ -358,10 +361,17 @@ function defaultFindPi(runCmd, agentDir) {
 /**
  * Whether a shell start-up file in `home` already puts `dir` on the PATH. Pi's installer offers to add that line
  * ("Add ... to your PATH in ~/.bashrc now?"); run without a terminal, or after an answer of n, it does not,
- * and then no new terminal finds pi either.
+ * and then no new terminal finds pi either. A line counts when it is not a comment, names the PATH (or is fish's
+ * fish_add_path), and spells the folder in full or relative to the home folder ($HOME/..., ~/...).
  */
 export function profilePutsOnPath(dir, home = os.homedir()) {
   const files = [".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc", ".zprofile", ".zshenv", path.join(".config", "fish", "config.fish")];
+  const spellings = [dir];
+  const inHome = path.relative(home, dir);
+  if (inHome && !inHome.startsWith("..") && !path.isAbsolute(inHome)) {
+    const rel = inHome.split(path.sep).join("/");
+    spellings.push(`$HOME/${rel}`, `\${HOME}/${rel}`, `~/${rel}`);
+  }
   for (const file of files) {
     let text;
     try {
@@ -369,14 +379,18 @@ export function profilePutsOnPath(dir, home = os.homedir()) {
     } catch {
       continue; // no such file
     }
-    if (text.includes(dir) || text.includes(".pi/agent/bin")) return true;
+    for (const raw of text.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (line.startsWith("#") || !/\bPATH\b|\bfish_add_path\b/.test(line)) continue;
+      if (spellings.some((spelling) => line.includes(spelling))) return true;
+    }
   }
   return false;
 }
 
 const PI_NPM_ARGS = ["install", "-g", "--ignore-scripts", "@earendil-works/pi-coding-agent@1"];
 const PI_NPM_COMMAND = `npm ${PI_NPM_ARGS.join(" ")}`;
-const PI_DOWNLOAD_HINT = "Check that this computer can reach https://pi.dev (internet connection, proxy or firewall). More ways to install Pi: https://pi.dev";
+const PI_DOWNLOAD_HINT = "What Pi's installer printed above says why. The usual cause is the network: check that this computer can reach https://pi.dev (internet connection, proxy or firewall). More ways to install Pi: https://pi.dev";
 const PI_NPM_HINT = "If npm said EACCES (permission denied), its global folder isn't writable by your account. Install Node.js with nvm or fnm in your home folder, or give npm a folder of your own:\n  npm config set prefix ~/.npm-global\nThen add ~/.npm-global/bin to your PATH. More ways to install Pi: https://pi.dev";
 
 /**
@@ -407,11 +421,11 @@ export function piInstallCommand(platform, has) {
       '[ -s "$tmp" ] || { echo "pi.dev sent an empty installer." >&2; exit 1; }',
       'sh "$tmp"',
     ].join("; ");
-    return { cmd: "sh", args: ["-c", script], label: "Pi's official installer (curl -fsSL https://pi.dev/install.sh | sh)", official: true, failHint: PI_DOWNLOAD_HINT };
+    return { cmd: "sh", args: ["-c", script], label: "Pi's official installer (https://pi.dev/install.sh)", official: true, failHint: PI_DOWNLOAD_HINT };
   }
   if (has("npm")) {
     // The harness supports Pi 1.x (packages/subq-harness/package.json peerDependencies), so npm stays on major 1.
-    return { cmd: "npm", args: PI_NPM_ARGS, label: `npm (${PI_NPM_COMMAND})`, official: false, failHint: PI_NPM_HINT };
+    return { cmd: "npm", args: [...PI_NPM_ARGS], label: `npm (${PI_NPM_COMMAND})`, official: false, failHint: PI_NPM_HINT };
   }
   return null;
 }
@@ -448,8 +462,11 @@ export async function setup(opts, deps = {}) {
   if (isInside(agentDir, repo)) {
     throw new Error(`The Pi agent directory ${agentDir} is inside this repository; keys saved there could be committed. Use a directory outside the clone.`);
   }
-  // The command that picks setup up again after a fix (it remembers the earlier answers).
-  const rerun = `node install/setup.mjs${opts.agentDir ? ` --agent-dir "${agentDir}"` : ""}`;
+  // The command that picks setup up again after a fix (it remembers the earlier answers). The hints may send the
+  // person to a new terminal, which opens in the home folder, so the script is named by its full path.
+  const shown = (p) => (/^[\w@%+=:,./\\-]+$/.test(p) ? p : `"${p}"`);
+  const setupCommand = `node ${shown(path.join(repo, "install", "setup.mjs"))}`;
+  const rerun = `${setupCommand}${opts.agentDir ? ` --agent-dir ${shown(agentDir)}` : ""}`;
 
   const fragment = JSON.parse(fs.readFileSync(path.join(repo, "config", "settings.fragment.json"), "utf8"));
   const modelsTemplate = JSON.parse(fs.readFileSync(path.join(repo, "config", "models.json"), "utf8"));
@@ -484,7 +501,7 @@ export async function setup(opts, deps = {}) {
   let piCmd = findPi();
 
   say("SubQ harness setup");
-  say(`Pi agent directory: ${agentDir}`);
+  sayWrapped(`Pi agent directory: ${agentDir}`);
   say("");
 
   // --- asking ------------------------------------------------------------------
@@ -526,8 +543,7 @@ export async function setup(opts, deps = {}) {
     } else {
       let install = opts.installPi ?? false;
       if (interactive && opts.installPi === undefined) {
-        say(`Setup can install it for you with ${method.label}.`);
-        say("It runs at the end, after your answers are saved.");
+        sayWrapped(`Setup can install it for you with ${method.label}. It runs at the end, after your answers are saved.`);
         install = await askYesNo("Install Pi now?", true);
       }
       if (install) piInstall = method;
@@ -544,10 +560,9 @@ export async function setup(opts, deps = {}) {
     // An earlier "Pots on" stays as it is; setup only does not offer the question here.
     sayWrapped("Setup isn't asking about Pots: it can't be turned on from the root account (its installer refuses root). To use Pots, sign in as a standard (non-admin) user and run setup again.");
   } else if (askPots) {
-    say("Pots is an always-on bot (Slack or terminal) with full control of this computer and no");
-    say("approval step. Turn it on only for a dedicated machine (docs/pots-runbook.md).");
+    sayWrapped("Pots is an always-on bot (Slack or terminal) with full control of this computer and no approval step. Turn it on only for a dedicated machine (docs/pots-runbook.md).");
     const on = await askYesNo("Turn Pots on for this machine?", profile === "pots");
-    if (on && markedDev) say(`  ${devRefusal} Pots stays off.`);
+    if (on && markedDev) sayWrapped(`${devRefusal} Pots stays off.`, "  ", "  ");
     profile = on && !markedDev ? "pots" : "cli";
   }
 
@@ -556,7 +571,8 @@ export async function setup(opts, deps = {}) {
   else {
     role = opts.role ?? (previousRole === "dev" ? "dev" : "cli");
     if (interactive && opts.role === undefined) {
-      const dev = await askYesNo("Will you change the harness code itself on this machine? (turns on this repo's git hooks)", role === "dev");
+      sayWrapped("The dev role is for people who change the harness code itself: it also turns on this repo's git hooks.");
+      const dev = await askYesNo("Will you change the harness code on this machine?", role === "dev");
       role = dev ? "dev" : "cli";
     }
   }
@@ -565,8 +581,7 @@ export async function setup(opts, deps = {}) {
   let extras = opts.extras ?? (Array.isArray(previous.extras) ? previous.extras.filter((g) => groups.includes(g)) : []);
   if (interactive && opts.extras === undefined && groups.length) {
     say("");
-    say(`Optional package groups: ${groups.join(", ")} (see docs/box-bootstrap.md).`);
-    say("Groups added before stay installed.");
+    sayWrapped(`Optional package groups: ${groups.join(", ")} (see docs/box-bootstrap.md). Groups added before stay installed.`);
     for (;;) {
       const a = await io.ask(`Groups to add, comma-separated [${extras.join(",") || "none"}]: `);
       if (!a) break;
@@ -585,8 +600,9 @@ export async function setup(opts, deps = {}) {
   let budgetUsd = opts.budgetUsd ?? (typeof currentBudget === "number" ? currentBudget : fragment.subqHarness?.budgetUsd ?? 50);
   if (interactive && opts.budgetUsd === undefined) {
     say("");
+    say("The harness stops spending when it reaches the cap.");
     for (;;) {
-      const a = await io.ask(`Spend cap in US dollars; the harness stops spending past it (0 = no cap) [${budgetUsd}]: `);
+      const a = await io.ask(`Spend cap in US dollars (0 = no cap) [${budgetUsd}]: `);
       if (!a) break;
       const n = parseBudget(a);
       if (n !== null) {
@@ -619,7 +635,7 @@ export async function setup(opts, deps = {}) {
           if (tries < 2 || (await askYesNo("Try another key?", true))) continue;
           if (provider.required) throw new Error(`No working ${provider.label} key was entered; nothing was changed.`);
           return null;
-        } else say(`  Couldn't confirm the key with ${provider.label} (${check.detail}); it is saved as entered.`);
+        } else sayWrapped(`Couldn't confirm the key with ${provider.label} (${check.detail}); it is saved as entered.`, "  ", "  ");
       }
       return key;
     }
@@ -628,16 +644,17 @@ export async function setup(opts, deps = {}) {
   if (interactive) {
     say("");
     if (io.hidesTyping === false) {
-      say(`API keys are saved in ${authFile}, which only you can read.`);
-      sayWrapped("Typing is hidden only in a real terminal, and this one may not be (Git Bash on Windows is not). If you can see a key as you type it, press Ctrl-C and run setup from PowerShell or Windows Terminal, or set SUBQ_API_KEY in the environment instead.");
+      sayWrapped(`API keys are saved in ${authFile}, which only you can read.`);
+      const [notOne, runFrom] = platform === "win32" ? ["Git Bash is not", "PowerShell or Windows Terminal"] : ["a pipe or an editor's output pane is not", "a terminal window"];
+      sayWrapped(`Typing is hidden only in a real terminal, and this one may not be (${notOne}). If you can see a key as you type it, press Ctrl-C and run setup from ${runFrom}, or set SUBQ_API_KEY in the environment instead.`);
     } else {
-      say(`API keys are saved in ${authFile}, which only you can read. Typing is hidden.`);
+      sayWrapped(`API keys are saved in ${authFile}, which only you can read. Typing is hidden.`);
     }
   }
   for (const provider of interactive ? KEY_PROVIDERS : []) {
     const source = keySource(provider, { env, auth });
     say("");
-    say(`${provider.label}: ${provider.why}.`);
+    sayWrapped(`${provider.label}: ${provider.why}.`, "", "  ");
     if (source === "env") {
       say(`  Using ${provider.id === "anthropic" ? "your Anthropic environment variable" : provider.env} from your environment.`);
       continue;
@@ -688,7 +705,7 @@ export async function setup(opts, deps = {}) {
       potsBlocked = true;
       say("");
       sayWrapped("Pots can't be installed from the root account (its installer refuses it). Setup keeps the Pots configuration and doesn't install Pots.");
-      todo.push(`Sign in as a standard (non-admin) user and run setup again to install Pots:\n    ${rerun}`);
+      todo.push(`Sign in as a standard (non-admin) user and run setup again to install Pots:\n    ${setupCommand}`);
       problems.push("Pots is not installed: its installer refuses the root account");
     } else if (nodeMajor >= 24) {
       potsKit = kit;
@@ -706,12 +723,13 @@ export async function setup(opts, deps = {}) {
   }
 
   say("");
-  if (!changes.length) say("Everything is already set up; nothing to change.");
+  // With a step that did not finish, "everything is set up" would be said right before "not everything finished".
+  if (!changes.length) say(problems.length ? "Nothing in the configuration needs changing." : "Everything is already set up; nothing to change.");
   else {
     say(`${opts.dryRun ? "Would" : "Setup will"}:`);
-    for (const c of changes) say(`  - ${c}`);
+    for (const c of changes) sayWrapped(c, "  - ", "    ");
   }
-  if (opts.dryRun) return { agentDir, changes, written: false };
+  if (opts.dryRun) return { agentDir, changes, written: false, problems };
   if (changes.length && interactive && !(await askYesNo("Go ahead?", true))) throw new SetupCancelled();
 
   // --- apply -------------------------------------------------------------------
@@ -743,9 +761,11 @@ export async function setup(opts, deps = {}) {
   if (stable(previous) !== stable(state)) writeAtomic(stateFile, stable(state));
   if (role === "dev") {
     // shell: false. git is a real program, and on Windows a clone path with a space must reach it as one argument.
-    const hooks = runCmd("git", ["-C", repo, "config", "core.hooksPath", ".githooks"], { shell: false });
+    const hooks = runCmd("git", ["-C", repo, "config", "core.hooksPath", ".githooks"], { shell: false, capture: true });
     if (hooks.status !== 0) {
-      say("Couldn't turn on this repo's git hooks (is this folder a git clone, and is git installed?).");
+      const said = String(hooks.stderr ?? "").trim().split("\n")[0];
+      const why = hooks.error?.code === "ENOENT" ? "git isn't installed, or isn't on the PATH" : said ? `git said: ${said}` : `git exited with status ${hooks.status}`;
+      sayWrapped(`Couldn't turn on this repo's git hooks (${why}).`);
       todo.push("Turn on the git hooks yourself, from the clone:\n    git config core.hooksPath .githooks");
       problems.push("The git hooks are not on");
     }
@@ -758,7 +778,7 @@ export async function setup(opts, deps = {}) {
 
   if (piInstall) {
     say("");
-    say(`Installing Pi with ${piInstall.label}...`);
+    sayWrapped(`Installing Pi with ${piInstall.label}...`);
     // Pi's own installer asks questions of its own (confirm the install, add a PATH line, start Pi).
     if (piInstall.official) sayWrapped("The installer may ask a few questions of its own: press Enter to accept its defaults, but answer n if it offers to start Pi when it finishes (setup carries on either way).");
     const run = runCmd(piInstall.cmd, piInstall.args, { interactive: true, shell: piInstall.shell });
@@ -778,16 +798,17 @@ export async function setup(opts, deps = {}) {
   }
   // Pi was found by its full path only: this terminal cannot run `pi`. A new one can only if a shell profile
   // puts the folder on the PATH, which Pi's installer does when it is asked and not when it runs unattended.
-  const piShown = piCmd && /\s/.test(piCmd) ? `"${piCmd}"` : piCmd;
+  const piShown = piCmd ? shown(piCmd) : piCmd;
   let piOnNewPath = true;
   if (piCmd && piCmd !== "pi") {
     const piDir = path.dirname(piCmd);
     piOnNewPath = onShellPath(piDir);
-    if (piOnNewPath) todo.push(`Open a new terminal so the pi command is on your PATH (for now: ${piShown})`);
+    // A path with a space would be cut in two by wrapping, and PowerShell needs & in front of a quoted one: no inline hint.
+    if (piOnNewPath) todo.push(platform === "win32" ? "Open a new terminal so the pi command is on your PATH." : `Open a new terminal so the pi command is on your PATH. This terminal can run Pi by its full path:\n    ${piShown}`);
     else todo.push(`Put Pi on your PATH, so that pi works in a new terminal: add this line to your shell profile (~/.bashrc, ~/.zshrc or similar):\n    export PATH="${piDir}:$PATH"`);
   }
   if (piCmd) {
-    say("Starting Pi once so it installs your configured packages (the first time this can take a minute or two)...");
+    sayWrapped("Starting Pi once so it installs your configured packages (the first time this can take a minute or two)...");
     runCmd(piCmd, ["--list-models"], { env: piEnv });
   }
   if (potsKit) {
@@ -806,20 +827,26 @@ export async function setup(opts, deps = {}) {
   if (anthropicLogin && piCmd && !deps.skipLogin) {
     say("Opening the Claude sign-in (pi login anthropic)...");
     const login = runCmd(piCmd, ["login", "anthropic"], { interactive: true, env: piEnv });
-    if (login.status !== 0) say("The sign-in did not finish; run `pi login anthropic` later.");
-    else anthropicLogin = false;
+    if (login.status !== 0) {
+      say("The sign-in did not finish; run `pi login anthropic` later.");
+      problems.push("The Claude sign-in did not finish");
+    } else anthropicLogin = false;
   }
 
   say("");
-  if (problems.length) say("Setup saved your configuration, but not everything finished.");
+  if (problems.length) say(changes.length ? "Setup saved your configuration, but not everything finished." : "Your configuration was already up to date, but not everything finished.");
   else say(result.written || changes.length ? "Setup is done." : "Setup is done; nothing needed changing.");
   // No "cd ... && pi": Windows PowerShell 5.1 has no &&.
   if (piCmd) {
     if (piCmd === "pi") say("To start Pi, open a terminal in your project folder and run:  pi");
     else if (piOnNewPath) say("To start Pi, open a new terminal in your project folder and run:  pi");
-    else say(`To start Pi, open a terminal in your project folder and run:  ${piShown}`);
+    else {
+      say("To start Pi, open a terminal in your project folder and run:");
+      say(`    ${piShown}`);
+    }
     // Pi loads the harness by this clone's absolute path; a moved clone silently drops the router.
-    sayWrapped(`Pi loads the harness from ${repo}, so keep that folder where it is.`);
+    say("Pi loads the harness from this folder, so keep it where it is:");
+    say(`    ${repo}`);
   }
   // Pi comes first: the Claude sign-in and the rest need it.
   if (anthropicLogin) todo.unshift("Sign in to Claude: pi login anthropic");

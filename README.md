@@ -88,11 +88,14 @@ earlier answers are the defaults, and with the same answers nothing changes.
 `--non-interactive` takes flags and defaults, saves no keys, installs Pi only
 with `--install-pi`, and fails if no SubQ key is available.
 
-If something it was asked to install does not finish (Pi's download blocked by
-a proxy or firewall, npm without permission to write its global folder, the
-Pots installer stopping), setup still keeps your configuration, says what to
-check, lists the step under "Still to do" and exits with status 1. Fix the
-cause and run it again.
+If something it was asked to do does not finish (Pi's download blocked by a
+proxy or firewall, npm without permission to write its global folder, the Pots
+installer stopping, the Claude sign-in left unfinished, git refusing to turn on
+the hooks), setup still keeps your configuration, says what to check, lists the
+step under "Still to do" and exits with status 1 (`--dry-run` reports the steps
+that could not finish in the same way). Fix the cause and run it again with the
+command it prints, which names the setup script by its full path, so it works
+from any folder.
 
 When setup is done, open a terminal in your own project folder and run `pi` (a
 new terminal if setup says it just installed Pi; if it says `pi` is not on your

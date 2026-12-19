@@ -8,10 +8,14 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkKey, isInside, keyProblem, keySource, KEY_PROVIDERS, nodeProblem, parseArgs, parseBudget, piInstallCommand, potsKitCommand, profilePutsOnPath, setup as runSetup, SetupCancelled, verifyRequest, wrapText } from "../setup.mjs";
+import { checkKey, isInside, keyProblem, keySource, KEY_PROVIDERS, nodeProblem, parseArgs, parseBudget, piInstallCommand, potsKitCommand, profilePutsOnPath, REPO, setup as runSetup, SetupCancelled, verifyRequest, wrapText } from "../setup.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SETUP = path.resolve(here, "..", "setup.mjs");
+// How setup writes a path in a command the person copies: in quotes when it has a space in it.
+const quoted = (p) => (/\s/.test(p) ? `"${p}"` : p);
+/** The command that runs setup again, as the to-do list shows it: the script by its full path, since a new terminal opens in the home folder. */
+const rerunCommand = (agentDir) => `node ${quoted(SETUP)}${agentDir ? ` --agent-dir ${quoted(agentDir)}` : ""}`;
 const SUBQ_KEY = "test-subq-key-0001";
 const INFRA_KEY = "test-infra-key-0002";
 
@@ -234,12 +238,12 @@ test("parseArgs, parseBudget, keyProblem, isInside, keySource", () => {
   assert.equal(keySource(anthropic, { env: { ANTHROPIC_API_KEY: "  " }, auth: {} }), null);
 });
 
-/** A command runner that records calls; `status(cmd, args)` decides each exit status (default 0). */
-function recorder(status = () => 0) {
+/** A command runner that records calls; `status(cmd, args)` decides each exit status (default 0), `more(cmd, args)` adds to the result (stderr, error). */
+function recorder(status = () => 0, more = () => ({})) {
   const calls = [];
   const run = (cmd, args, o = {}) => {
-    calls.push({ line: [cmd, ...args].join(" "), interactive: Boolean(o.interactive), env: o.env, shell: o.shell });
-    return { status: status(cmd, args) };
+    calls.push({ line: [cmd, ...args].join(" "), interactive: Boolean(o.interactive), env: o.env, shell: o.shell, capture: o.capture });
+    return { status: status(cmd, args), ...more(cmd, args) };
   };
   return { calls, run, lines: () => calls.map((c) => c.line) };
 }
@@ -269,9 +273,12 @@ test("a missing Pi is installed with Pi's own installer after the config and key
   assert.ok(r.lines().includes(`${launcher} --list-models`), "the new Pi is found even though PATH is unchanged");
   assert.match(s.output(), /Setup will:[\s\S]*install Pi with Pi's official installer/);
   assert.match(s.output(), /Open a new terminal so the pi command is on your PATH/);
+  assert.ok(linesOf(s.output()).includes(`    ${quoted(launcher)}`), "until then this terminal can run the launcher by its full path, which sits on a line of its own");
   assert.match(s.output(), /To start Pi, open a new terminal in your project folder and run:\s+pi\n/);
   assert.doesNotMatch(s.output(), /&& pi/, "Windows PowerShell 5.1 has no &&");
-  assert.match(flat(s.output()), /Pi loads the harness from \S+, so keep that folder where it is\./, "moving the clone silently drops the router, so say where Pi finds it");
+  const shown = linesOf(s.output());
+  const at = shown.indexOf("Pi loads the harness from this folder, so keep it where it is:");
+  assert.ok(at > -1 && shown[at + 1] === `    ${REPO}`, "moving the clone silently drops the router, so say where Pi finds it, with the path on a line of its own");
   assert.match(s.output(), /Setup is done\./, "a finished install is not reported as a problem");
   assert.ok(!s.prompts.some((p) => p.q.length > 60 && /Install Pi/.test(p.q)), "the Pi question is short enough not to wrap mid-sentence");
 });
@@ -282,16 +289,17 @@ test("saying no to installing Pi saves the config and leaves Pi on the to-do lis
   const s = scriptedIo(["n", ...FIRST_RUN]);
   await setup({ agentDir, verify: false }, { io: s.io, env: {}, platform: "linux", run: r.run, findPi: () => null });
   assert.ok(!r.lines().some((l) => l.startsWith("sh ") || l.includes("--list-models")));
-  assert.match(flat(s.output()), /Install Pi: run setup again and say yes when it offers to, or follow https:\/\/pi\.dev and then run setup again: node install\/setup\.mjs --agent-dir "[^"]+"/);
-  assert.ok(linesOf(s.output()).some((l) => /^ {4}node install\/setup\.mjs --agent-dir "[^"]+"$/.test(l)), "the command to run sits on a line of its own, where wrapping cannot split it");
+  assert.ok(flat(s.output()).includes(`Install Pi: run setup again and say yes when it offers to, or follow https://pi.dev and then run setup again: ${rerunCommand(agentDir)}`));
+  assert.ok(linesOf(s.output()).includes(`    ${rerunCommand(agentDir)}`), "the command to run sits on a line of its own, where wrapping cannot split it");
+  assert.doesNotMatch(s.output(), /node install\/setup\.mjs/, "a new terminal opens in the home folder, where a relative path finds nothing: the script is named in full");
   // --non-interactive installs Pi only when asked to, and never "offers"
   const quiet = tempAgentDir(t);
   const q = recorder();
   const qs = scriptedIo([]);
   await setup({ agentDir: quiet, nonInteractive: true, verify: false }, { io: qs.io, env: { SUBQ_API_KEY: SUBQ_KEY }, platform: "linux", run: q.run, findPi: () => null });
   assert.ok(!q.lines().some((l) => l.startsWith("sh ")));
-  assert.match(flat(qs.output()), /Install Pi: follow https:\/\/pi\.dev, or let setup do it: node install\/setup\.mjs --agent-dir "[^"]+" --install-pi/);
-  assert.ok(linesOf(qs.output()).some((l) => /^ {4}node install\/setup\.mjs --agent-dir "[^"]+" --install-pi$/.test(l)), "the command to run sits on a line of its own");
+  assert.ok(flat(qs.output()).includes(`Install Pi: follow https://pi.dev, or let setup do it: ${rerunCommand(quiet)} --install-pi`));
+  assert.ok(linesOf(qs.output()).includes(`    ${rerunCommand(quiet)} --install-pi`), "the command to run sits on a line of its own");
   assert.doesNotMatch(qs.output(), /say yes/, "a run that asks nothing does not tell you to say yes");
   const asked = tempAgentDir(t);
   const a = recorder();
@@ -329,7 +337,7 @@ test("turning Pots on makes this a Pots machine and runs the Pots kit installer"
   assert.match(kit.line, /pots[\\/]install-pots\.sh --yes-this-is-a-pots-machine$/);
   assert.ok(kit.interactive);
   assert.equal(kit.env.PI_CODING_AGENT_DIR, agentDir, "the kit reads the machine role setup just wrote");
-  assert.match(s.output(), /full control of this computer/);
+  assert.match(flat(s.output()), /full control of this computer/);
   assert.match(s.output(), /Finish Pots with the steps/);
 
   // Once Pots is installed, a re-run doesn't install it again.
@@ -346,8 +354,8 @@ test("Pots on an old Node is configured but not installed", async (t) => {
   assert.ok(!r.lines().some((l) => l.startsWith("bash ")));
   assert.match(s.output(), /Pots needs Node\.js 24 or newer; this is 22/);
   // Setup remembers the answers, so the way forward is to run it again, not a hand-typed kit command.
-  assert.match(flat(s.output()), /Install Node\.js 24 or newer \(https:\/\/nodejs\.org\), then run setup again to install Pots: node install\/setup\.mjs/);
-  assert.ok(linesOf(s.output()).some((l) => /^ {4}node install\/setup\.mjs/.test(l)), "the command to run sits on a line of its own");
+  assert.ok(flat(s.output()).includes(`Install Node.js 24 or newer (https://nodejs.org), then run setup again to install Pots: ${rerunCommand(agentDir)}`));
+  assert.ok(linesOf(s.output()).includes(`    ${rerunCommand(agentDir)}`), "the command to run sits on a line of its own");
   assert.doesNotMatch(s.output(), /pots\/install-pots\.sh --yes-this-is-a-pots-machine/);
   assert.match(s.output(), /not everything finished/);
   assert.equal(result.problems.length, 1, "Pots was asked for and was not installed");
@@ -441,7 +449,7 @@ test("a Pi install that does not finish is reported as failed, with a hint, Pi f
   const result = await setup({ agentDir, verify: false }, { io: s.io, env: {}, platform: "linux", run: r.run, findPi: () => null });
   const out = s.output();
   assert.match(out, /Pi's install did not finish\./);
-  assert.match(out, /Check that this computer can reach https:\/\/pi\.dev/);
+  assert.match(flat(out), /check that this computer can reach https:\/\/pi\.dev/);
   assert.doesNotMatch(out, /Pi's install finished|installer finished/, "a failed download is never described as finished");
   assert.match(out, /Setup saved your configuration, but not everything finished/);
   assert.doesNotMatch(out, /Setup is done\./);
@@ -481,7 +489,8 @@ test("a pi that no shell profile puts on the PATH is not promised to work in a n
   assert.doesNotMatch(out, /Open a new terminal so the pi command is on your PATH/, "a new terminal would not find it either");
   assert.ok(linesOf(out).includes(`    export PATH="${path.dirname(launcher)}:$PATH"`), "the line to add is on a line of its own, ready to copy");
   assert.match(flat(out), /Put Pi on your PATH, so that pi works in a new terminal: add this line to your shell profile/);
-  assert.ok(linesOf(out).some((l) => l === `To start Pi, open a terminal in your project folder and run:  ${launcher}`), "until then the full path is the way to start it");
+  const at = linesOf(out).indexOf("To start Pi, open a terminal in your project folder and run:");
+  assert.ok(at > -1 && linesOf(out)[at + 1] === `    ${quoted(launcher)}`, "until then the full path is the way to start it, on a line of its own");
   assert.doesNotMatch(out, /To start Pi, open a new terminal/);
   assert.deepEqual(result.problems, [], "Pi is installed; only the PATH is left to the person");
 });
@@ -518,19 +527,44 @@ test("on Windows Pi's installer is trusted with the PATH: no shell profile is re
   assert.doesNotMatch(s.output(), /Put Pi on your PATH/, "a Windows machine has no ~/.bashrc to look in");
 });
 
-test("profilePutsOnPath reads the shell start-up files for the folder pi lives in", (t) => {
+test("profilePutsOnPath looks for a line that puts the folder pi lives in on the PATH", (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "setup-home-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const dir = path.join(home, ".pi", "agent", "bin");
+  const write = (file, text) => {
+    fs.mkdirSync(path.dirname(path.join(home, file)), { recursive: true });
+    fs.writeFileSync(path.join(home, file), text);
+  };
+  const clear = () => fs.rmSync(path.join(home, ".bashrc"), { force: true });
   assert.equal(profilePutsOnPath(dir, home), false, "no profile files at all");
-  fs.writeFileSync(path.join(home, ".bashrc"), "alias ll='ls -l'\n");
+  write(".bashrc", "alias ll='ls -l'\n");
   assert.equal(profilePutsOnPath(dir, home), false, "a profile that says nothing about pi");
-  fs.writeFileSync(path.join(home, ".zshrc"), `# Pi\nexport PATH="${dir}:$PATH"\n`);
+
+  write(".zshrc", `# Pi\nexport PATH="${dir}:$PATH"\n`);
   assert.equal(profilePutsOnPath(dir, home), true, "the line Pi's installer adds, in .zshrc");
   fs.rmSync(path.join(home, ".zshrc"));
-  fs.mkdirSync(path.join(home, ".config", "fish"), { recursive: true });
-  fs.writeFileSync(path.join(home, ".config", "fish", "config.fish"), "fish_add_path ~/.pi/agent/bin\n");
-  assert.equal(profilePutsOnPath(path.join(home, "elsewhere"), home), true, "the usual folder, spelled with ~, in fish's file");
+
+  // The same folder, spelled the way people write it by hand.
+  for (const line of ['export PATH="$HOME/.pi/agent/bin:$PATH"', 'export PATH="${HOME}/.pi/agent/bin:$PATH"', "export PATH=~/.pi/agent/bin:$PATH", "PATH=$PATH:~/.pi/agent/bin"]) {
+    write(".profile", `${line}\n`);
+    assert.equal(profilePutsOnPath(dir, home), true, line);
+  }
+  write(".profile", `export PATH="${dir}:$PATH"\r\n`);
+  assert.equal(profilePutsOnPath(dir, home), true, "a file with Windows line endings");
+  fs.rmSync(path.join(home, ".profile"));
+  write(path.join(".config", "fish", "config.fish"), "fish_add_path ~/.pi/agent/bin\n");
+  assert.equal(profilePutsOnPath(dir, home), true, "fish's own command");
+  fs.rmSync(path.join(home, ".config"), { recursive: true });
+
+  // What does not count: a line that only mentions the folder, a comment, and another folder's line.
+  write(".bashrc", `# export PATH="${dir}:$PATH"\n   # export PATH="$HOME/.pi/agent/bin:$PATH"\nalias pi='${dir}/pi'\n`);
+  assert.equal(profilePutsOnPath(dir, home), false, "a comment and an alias do not put anything on the PATH");
+  clear();
+  write(".bashrc", 'export PATH="$HOME/.pi/agent/bin:$PATH"\n');
+  assert.equal(profilePutsOnPath(path.join(home, "elsewhere", "bin"), home), false, "that line is for the usual folder, not for this one");
+  write(".bashrc", 'export PATH="/opt/pi/bin:$PATH"\n');
+  assert.equal(profilePutsOnPath("/opt/pi/bin", home), true, "a folder outside the home folder is matched by its full path");
+  assert.equal(profilePutsOnPath("/opt/other/bin", home), false);
 });
 
 test("an installer that finishes but whose pi cannot be found yet asks for a new terminal and is not an error", async (t) => {
@@ -574,8 +608,6 @@ test("the Pi install script fails when the download fails, and runs what it down
   assert.equal(failed.status, 22, failed.stderr);
   assert.equal(fs.existsSync(marker), false);
   assert.deepEqual(fs.readdirSync(tmp), [], "the temporary download is removed");
-  // The pipeline this replaced reported success for the same failure, because sh ran an empty script.
-  assert.equal(spawnSync("sh", ["-c", "curl -fsSL https://pi.dev/install.sh | sh"], { env, encoding: "utf8" }).status, 0);
 
   // The download works: what came down is run, and its exit status is the install's.
   stubCurl('while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done\nprintf \'echo ran > "%s"\\nexit 7\\n\' "$MARKER" > "$out"');
@@ -642,8 +674,10 @@ test("Pots is kept off the root account: no question, no install, an explicit re
   const quiet = scriptedIo([]);
   const kept = await setup({ agentDir: saved, nonInteractive: true, verify: false }, { io: quiet.io, env: { SUBQ_API_KEY: SUBQ_KEY }, hasPi: () => true, run: k.run, platform: "linux", nodeVersion: "24.1.0", isRoot: true });
   assert.match(flat(quiet.output()), /Pots can't be installed from the root account/);
-  assert.match(flat(quiet.output()), /Sign in as a standard \(non-admin\) user and run setup again to install Pots: node install\/setup\.mjs/);
-  assert.ok(linesOf(quiet.output()).some((l) => /^ {4}node install\/setup\.mjs/.test(l)), "the command to run sits on a line of its own");
+  // The standard user has an agent directory of their own, so the command that is handed over does not carry root's.
+  assert.ok(flat(quiet.output()).includes(`Sign in as a standard (non-admin) user and run setup again to install Pots: ${rerunCommand()}`));
+  assert.ok(linesOf(quiet.output()).includes(`    ${rerunCommand()}`), "the command to run sits on a line of its own");
+  assert.doesNotMatch(quiet.output(), /--agent-dir/);
   assert.ok(!k.lines().some((l) => l.startsWith("bash ")));
   assert.equal(kept.problems.length, 1, "the configuration says Pots and Pots is not there");
   assert.equal(JSON.parse(fs.readFileSync(path.join(saved, "state", "setup.json"), "utf8")).profile, "pots");
@@ -679,8 +713,8 @@ test("a Pots installer that stops is reported, with the command that runs setup 
   const s = scriptedIo(["y", "", "", SUBQ_KEY, "3", "", "", "y"]);
   const result = await setup({ agentDir, verify: false }, { io: s.io, env: {}, hasPi: () => true, run: r.run, platform: "linux", nodeVersion: "24.1.0" });
   assert.match(s.output(), /The Pots installer stopped/);
-  assert.ok(flat(s.output()).includes(`Fix what the Pots installer reported above, then run setup again to install Pots: node install/setup.mjs --agent-dir "${agentDir}"`), "the command keeps the agent directory");
-  assert.ok(linesOf(s.output()).includes(`    node install/setup.mjs --agent-dir "${agentDir}"`), "and it sits on a line of its own, where wrapping cannot split it");
+  assert.ok(flat(s.output()).includes(`Fix what the Pots installer reported above, then run setup again to install Pots: ${rerunCommand(agentDir)}`), "the command keeps the agent directory");
+  assert.ok(linesOf(s.output()).includes(`    ${rerunCommand(agentDir)}`), "and it sits on a line of its own, where wrapping cannot split it");
   assert.match(s.output(), /not everything finished/);
   assert.doesNotMatch(s.output(), /Setup is done\./);
   assert.equal(result.problems.length, 1);
@@ -742,18 +776,33 @@ test("the Pi install script removes its temporary file when it is stopped", { sk
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "setup-tmp-"));
   t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
-  // curl stub: starts the download (the file exists) and then hangs, as a stalled connection does.
+  // curl stub: starts the download (writes into the file) and then hangs, as a stalled connection does.
   fs.writeFileSync(path.join(bin, "curl"), '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && echo partial > "$2"; shift; done\nexec sleep 30\n');
   fs.chmodSync(path.join(bin, "curl"), 0o755);
   const script = piInstallCommand("linux", (c) => c === "curl").args[1];
   const { spawn } = await import("node:child_process");
   const child = spawn("sh", ["-c", script], { env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, TMPDIR: tmp }, detached: true, stdio: "ignore" });
+  // Whatever happens below, nothing of the script (or its sleep) outlives the test.
+  t.after(() => {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch {
+      // already gone
+    }
+  });
   const exited = new Promise((resolve) => child.on("exit", (code, signal) => resolve({ code, signal })));
-  const deadline = Date.now() + 5000;
-  while (fs.readdirSync(tmp).length === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
-  assert.equal(fs.readdirSync(tmp).length, 1, "the download had started");
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  // mktemp creates the file before the traps are set; the stub writes into it only after they are, and once it has,
+  // curl is running. Stopping the script any earlier would test the default signal action, not the trap.
+  const started = () => fs.readdirSync(tmp).some((f) => fs.readFileSync(path.join(tmp, f), "utf8") === "partial\n");
+  for (let waited = 0; !started() && waited < 5000; waited += 20) await wait(20);
+  assert.ok(started(), "the download had started");
   process.kill(-child.pid, "SIGTERM"); // what closing the terminal or a Ctrl-C does: the whole group
-  const { code } = await Promise.race([exited, new Promise((_, no) => setTimeout(() => no(new Error("the script did not stop")), 5000))]);
+  let timer;
+  const stuck = new Promise((_, no) => {
+    timer = setTimeout(() => no(new Error("the script did not stop")), 5000);
+  });
+  const { code } = await Promise.race([exited, stuck]).finally(() => clearTimeout(timer));
   assert.equal(code, 1);
   assert.deepEqual(fs.readdirSync(tmp), [], "dash and bash both leave nothing behind");
 });
@@ -766,7 +815,15 @@ test("setup does not claim that typing is hidden when the terminal cannot hide i
     await setup({ agentDir, verify: false }, { io: s.io, env: {}, ...noPi });
     const out = flat(s.output());
     assert.equal(/Typing is hidden\./.test(out), claimed, `hidesTyping: ${hides}`);
-    if (!claimed) assert.match(out, /Typing is hidden only in a real terminal.*PowerShell or Windows Terminal.*SUBQ_API_KEY/);
+    if (!claimed) assert.match(out, /Typing is hidden only in a real terminal.*SUBQ_API_KEY/);
+  }
+  // The advice names a shell that exists on the computer the person is using.
+  for (const [platform, advice, notAdvice] of [["win32", /from PowerShell or Windows Terminal/, /terminal window/], ["linux", /from a terminal window/, /PowerShell|Git Bash/]]) {
+    const s = scriptedIo(FIRST_RUN);
+    s.io.hidesTyping = false;
+    await setup({ agentDir: tempAgentDir(t), verify: false }, { io: s.io, env: {}, platform, ...noPi });
+    assert.match(flat(s.output()), advice, platform);
+    assert.doesNotMatch(flat(s.output()), notAdvice, platform);
   }
 });
 
@@ -778,16 +835,23 @@ test("wrapText breaks at spaces, keeps commands whole and never splits a word", 
   assert.deepEqual(wrapText("", {}), []);
 });
 
-test("what a failed install prints fits an 80-column terminal, so nothing breaks mid-word", async (t) => {
-  const agentDir = tempAgentDir(t);
-  const r = recorder((cmd) => (cmd === "sh" ? 22 : 0));
-  const s = scriptedIo(["", "", "n", "", "25", SUBQ_KEY, "1", "", "", "y"]);
-  await setup({ agentDir, verify: false }, { io: s.io, env: {}, platform: "linux", run: r.run, findPi: () => null });
-  const out = s.output();
-  // An indented line that is not a bullet is a command, kept whole on purpose: pasted in two halves it does something else.
-  const isCommand = (line) => /^ {2,}\S/.test(line) && !/^ {2}- /.test(line);
-  for (const line of out.slice(out.indexOf("Pi's install did not finish.")).split("\n")) {
-    assert.ok(line.length <= 80 || !/\S\s+\S/.test(line.trim()) || isCommand(line), `too long to read in a default terminal (${line.length}): ${line}`);
+test("everything a first run prints, questions included, fits an 80-column terminal, so nothing breaks mid-word", async (t) => {
+  for (const [name, answers, deps] of [
+    ["Pi's install fails", ["", "", "n", "", "25", SUBQ_KEY, "1", "", "", "y"], { run: recorder((cmd) => (cmd === "sh" ? 22 : 0)).run, findPi: () => null }],
+    ["Pots on an old Node, git hooks fail", ["y", "", "", SUBQ_KEY, "3", "", "", "y"], { ...noPi, run: recorder((cmd) => (cmd === "pots" ? 1 : 0)).run, nodeVersion: "22.19.0" }],
+    ["a dev machine whose git hooks fail", ["", "y", "", "", SUBQ_KEY, "3", "", "", "y"], { ...noPi, run: recorder((cmd) => (cmd === "git" ? 128 : 0)).run }],
+  ]) {
+    const s = scriptedIo(answers);
+    await setup({ agentDir: tempAgentDir(t), verify: false }, { io: s.io, env: {}, platform: "linux", ...deps, io: s.io });
+    const out = s.output();
+    // A command (or a path) the person copies is kept whole on purpose: pasted in two halves it does something else.
+    const isCommand = (line) => /^ {2,}(node|npm|export|git|pots|sh|\/|[A-Za-z]:\\)/.test(line);
+    const lines = out.split("\n");
+    assert.ok(lines.length > 20 && lines.some((l) => /API key/.test(l)), `${name}: the whole run is checked, questions included`);
+    for (const line of lines) {
+      assert.ok(line.length <= 80 || !/\S\s+\S/.test(line.trim()) || isCommand(line), `${name}: too long to read in a default terminal (${line.length}): ${line}`);
+    }
+    assert.ok(lines.some(isCommand), `${name}: there are commands to exempt, so the exemption is really used`);
   }
 });
 
@@ -805,21 +869,31 @@ test("setup finds out for itself whether it runs as root; a platform without get
   await pots(tempAgentDir(t));
 });
 
-test("the git hooks step reaches git without a shell, and a failure is reported", async (t) => {
+test("the git hooks step reaches git without a shell, and a failure says what git said", async (t) => {
   const ok = tempAgentDir(t);
   const fine = recorder();
   await setup({ agentDir: ok, verify: false }, { io: scriptedIo(["", "y", "", "", SUBQ_KEY, "3", "", "", "y"]).io, env: {}, hasPi: () => true, run: fine.run });
   const call = fine.calls.find((c) => c.line.startsWith("git -C "));
   assert.equal(call.shell, false, "a clone path with a space must reach git as one argument on Windows");
+  assert.equal(call.capture, true, "git's own message is kept, so the note can say what went wrong");
 
-  const agentDir = tempAgentDir(t);
-  const broken = recorder((cmd) => (cmd === "git" ? 128 : 0)); // not a git clone (a ZIP download), or no git
-  const s = scriptedIo(["", "y", "", "", SUBQ_KEY, "3", "", "", "y"]);
-  const result = await setup({ agentDir, verify: false }, { io: s.io, env: {}, hasPi: () => true, run: broken.run });
-  assert.equal(result.problems.length, 1);
-  assert.match(flat(s.output()), /Couldn't turn on this repo's git hooks.*git config core\.hooksPath \.githooks/);
-  assert.ok(linesOf(s.output()).includes("    git config core.hooksPath .githooks"), "the command to run sits on a line of its own");
-  assert.match(s.output(), /not everything finished/);
+  const cases = [
+    ["git refuses", 128, { stderr: "fatal: detected dubious ownership in repository at '/srv/clone'\nTo add an exception for this directory, call:\n" }, /git said: fatal: detected dubious ownership in repository at '\/srv\/clone'\)/],
+    ["not a git clone", 128, { stderr: "fatal: not in a git directory\n" }, /git said: fatal: not in a git directory\)/],
+    ["no git at all", null, { error: Object.assign(new Error("spawn git ENOENT"), { code: "ENOENT" }) }, /git isn't installed, or isn't on the PATH\)/],
+    ["git says nothing", 255, {}, /git exited with status 255\)/],
+  ];
+  for (const [name, status, more, said] of cases) {
+    const agentDir = tempAgentDir(t);
+    const broken = recorder((cmd) => (cmd === "git" ? status : 0), (cmd) => (cmd === "git" ? more : {}));
+    const s = scriptedIo(["", "y", "", "", SUBQ_KEY, "3", "", "", "y"]);
+    const result = await setup({ agentDir, verify: false }, { io: s.io, env: {}, hasPi: () => true, run: broken.run });
+    assert.equal(result.problems.length, 1, name);
+    assert.match(flat(s.output()), /Couldn't turn on this repo's git hooks \(/, name);
+    assert.match(flat(s.output()), said, name);
+    assert.ok(linesOf(s.output()).includes("    git config core.hooksPath .githooks"), `${name}: the command to run sits on a line of its own`);
+    assert.match(s.output(), /not everything finished/, name);
+  }
 });
 
 test("a settings.json that starts with a byte-order mark is read, not refused", async (t) => {
@@ -827,4 +901,170 @@ test("a settings.json that starts with a byte-order mark is read, not refused", 
   fs.writeFileSync(path.join(agentDir, "settings.json"), `\uFEFF${JSON.stringify({ theme: "dark" })}`);
   await setup({ agentDir, verify: false }, { io: scriptedIo(FIRST_RUN).io, env: {}, ...noPi });
   assert.equal(JSON.parse(fs.readFileSync(path.join(agentDir, "settings.json"), "utf8")).theme, "dark", "the user's own setting survives");
+});
+
+// ---- what the last review of the first-run fixes found ----
+
+test("a settings.json or auth.json that holds JSON but not an object is refused; an empty one holds nothing yet", async (t) => {
+  for (const file of ["settings.json", "auth.json"]) {
+    for (const text of ["[]", "null", "42", '"text"', "true"]) {
+      const agentDir = tempAgentDir(t);
+      fs.writeFileSync(path.join(agentDir, file), text);
+      await assert.rejects(
+        setup({ agentDir, nonInteractive: true, verify: false }, { io: scriptedIo([]).io, env: { SUBQ_API_KEY: SUBQ_KEY }, ...noPi }),
+        new RegExp(`${file.replace(".", "\\.")} is not a valid JSON object`),
+        `${file}: ${text}`,
+      );
+      assert.equal(fs.readFileSync(path.join(agentDir, file), "utf8"), text, `${file} is left as it was`);
+    }
+    // merge-config reads an empty file as nothing, so setup does too (a file left empty by a crash, or created with `touch`).
+    for (const text of ["", " \n", "\uFEFF"]) {
+      const agentDir = tempAgentDir(t);
+      fs.writeFileSync(path.join(agentDir, file), text);
+      const r = await setup({ agentDir, nonInteractive: true, verify: false }, { io: scriptedIo([]).io, env: { SUBQ_API_KEY: SUBQ_KEY }, ...noPi });
+      assert.equal(r.written, true, `${file} holding ${JSON.stringify(text)}`);
+    }
+  }
+});
+
+test("--dry-run reports the steps that could not finish, so the CLI exits 1 for it too", async (t) => {
+  const agentDir = tempAgentDir(t);
+  const r = recorder((cmd) => (cmd === "pots" ? 1 : 0));
+  const dry = await setup({ agentDir, nonInteractive: true, dryRun: true, profile: "pots", verify: false }, { io: scriptedIo([]).io, env: { SUBQ_API_KEY: SUBQ_KEY }, hasPi: () => true, run: r.run, platform: "linux", nodeVersion: "22.19.0" });
+  assert.equal(dry.written, false);
+  assert.equal(dry.problems.length, 1, "Pots was asked for and could not be installed on this Node");
+  assert.deepEqual(fs.readdirSync(agentDir), [], "and nothing was written");
+  const fine = await setup({ agentDir, nonInteractive: true, dryRun: true, verify: false }, { io: scriptedIo([]).io, env: { SUBQ_API_KEY: SUBQ_KEY }, ...noPi });
+  assert.deepEqual(fine.problems, []);
+});
+
+test("the CLI exits 1 for a --dry-run that shows a requested Pi install which cannot happen", { skip: process.platform === "win32" ? "uses a POSIX PATH" : false }, (t) => {
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), "setup-nopath-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "setup-home-"));
+  t.after(() => fs.rmSync(empty, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const agentDir = tempAgentDir(t);
+  // no curl, no npm and no pi anywhere: the install setup was asked for has no way to run
+  const r = spawnSync(process.execPath, [SETUP, "--agent-dir", agentDir, "--non-interactive", "--dry-run", "--install-pi", "--no-pots", "--no-verify"], { env: { PATH: empty, HOME: home, SUBQ_API_KEY: SUBQ_KEY }, encoding: "utf8", windowsHide: true });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(flat(r.stdout), /Setup can't install it here: that needs curl or npm/);
+  assert.deepEqual(fs.readdirSync(agentDir), [], "a dry run writes nothing");
+});
+
+test("a Claude sign-in that does not finish is a problem, and stays on the to-do list", async (t) => {
+  const agentDir = tempAgentDir(t);
+  const r = recorder((cmd, args) => (args[0] === "login" ? 1 : 0)); // the person closed the browser tab, or there is no network
+  const s = scriptedIo(["", "", "", "", SUBQ_KEY, "1", "", "", "y"]);
+  const result = await setup({ agentDir, verify: false }, { io: s.io, env: {}, hasPi: () => true, run: r.run });
+  assert.match(s.output(), /The sign-in did not finish; run `pi login anthropic` later\./);
+  assert.equal(result.problems.length, 1, "the person asked for the sign-in and did not get it");
+  assert.match(s.output(), /Setup saved your configuration, but not everything finished\./);
+  assert.doesNotMatch(s.output(), /Setup is done\./);
+  assert.ok(linesOf(s.output()).some((l) => l.includes("Sign in to Claude: pi login anthropic")), "and it is still to do");
+});
+
+test("the closing line says what happened: done, done with nothing to change, or not everything finished", async (t) => {
+  const agentDir = tempAgentDir(t);
+  const first = scriptedIo(FIRST_RUN);
+  await setup({ agentDir, verify: false }, { io: first.io, env: {}, ...noPi });
+  assert.match(first.output(), /Setup is done\.$/m);
+
+  // Nothing at all to change.
+  const again = scriptedIo(["", "", "", "", "", "3", "", ""]);
+  const same = await setup({ agentDir, verify: false }, { io: again.io, env: {}, ...noPi });
+  assert.deepEqual(same.changes, []);
+  assert.match(again.output(), /Everything is already set up; nothing to change\./);
+  assert.match(again.output(), /Setup is done; nothing needed changing\./);
+
+  // Only a key changes: the config files are already right, but setup did something, so it is not "nothing".
+  const swap = scriptedIo(["", "", "", "", "y", "test-subq-key-0002", "3", "", "", "y"]);
+  const swapped = await setup({ agentDir, verify: false }, { io: swap.io, env: {}, ...noPi });
+  assert.deepEqual(swapped.changes, ["save the SubQ key in auth.json"]);
+  assert.match(swap.output(), /^Setup is done\.$/m);
+  assert.doesNotMatch(swap.output(), /nothing needed changing/);
+});
+
+test("with nothing to change and a step that did not finish, the output does not say both 'everything is set up' and 'not everything finished'", async (t) => {
+  const agentDir = tempAgentDir(t);
+  const r = recorder((cmd) => (cmd === "pots" ? 1 : 0));
+  const deps = { env: {}, hasPi: () => true, run: r.run, platform: "linux", nodeVersion: "22.19.0" };
+  await setup({ agentDir, verify: false }, { io: scriptedIo(["y", "", "", SUBQ_KEY, "3", "", "", "y"]).io, ...deps });
+  const s = scriptedIo(["", "", "", "", "3", "", ""]); // the same answers again: Pots on, still on Node 22
+  const result = await setup({ agentDir, verify: false }, { io: s.io, ...deps });
+  assert.deepEqual(result.changes, []);
+  assert.equal(result.problems.length, 1);
+  assert.doesNotMatch(s.output(), /Everything is already set up/);
+  assert.match(s.output(), /Nothing in the configuration needs changing\./);
+  assert.match(s.output(), /Your configuration was already up to date, but not everything finished\./);
+  assert.doesNotMatch(s.output(), /Setup saved your configuration/, "nothing was saved this time");
+});
+
+test("a saved Pots answer on a machine that is now marked dev is not carried out", async (t) => {
+  const agentDir = tempAgentDir(t);
+  fs.mkdirSync(path.join(agentDir, "state"));
+  fs.writeFileSync(path.join(agentDir, "state", "setup.json"), JSON.stringify({ profile: "pots", extras: [] }));
+  fs.writeFileSync(path.join(agentDir, "state", "machine-role.json"), JSON.stringify({ role: "dev" }));
+  const r = recorder((cmd) => (cmd === "pots" ? 1 : 0));
+  // No --pots on the command line: the earlier answer is what would be used, and it must not reach a dev machine.
+  const result = await setup({ agentDir, nonInteractive: true, verify: false }, { io: scriptedIo([]).io, env: { SUBQ_API_KEY: SUBQ_KEY }, hasPi: () => true, run: r.run, platform: "linux", nodeVersion: "24.1.0" });
+  assert.ok(!r.lines().some((l) => l.startsWith("bash ")), "Pots is not installed on a dev machine");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(agentDir, "state", "setup.json"), "utf8")).profile, "cli");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(agentDir, "state", "machine-role.json"), "utf8")).role, "dev");
+  assert.deepEqual(result.problems, []);
+});
+
+test("'Pots is still installed' is said only to someone who had Pots turned on", async (t) => {
+  // A first run on a computer that happens to have a pots command (the `pots` name is not unusual): not a word about Pots.
+  const first = scriptedIo(FIRST_RUN);
+  await setup({ agentDir: tempAgentDir(t), verify: false }, { io: first.io, env: {}, hasPi: () => true, run: recorder().run });
+  assert.doesNotMatch(first.output(), /Pots is still installed/);
+  // Pots was never on here, though an earlier run left answers behind.
+  const agentDir = tempAgentDir(t);
+  await setup({ agentDir, verify: false }, { io: scriptedIo(FIRST_RUN).io, env: {}, ...noPi });
+  const again = scriptedIo(["", "", "", "", "", "3", "", ""]);
+  await setup({ agentDir, verify: false }, { io: again.io, env: {}, hasPi: () => true, run: recorder().run });
+  assert.doesNotMatch(again.output(), /Pots is still installed/);
+});
+
+test("a folder with a space in its name is quoted in the commands setup prints, and never split across lines", async (t) => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "setup-spaces-"));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const repo = path.join(base, "my harness clone"); // all setup reads from the clone is its config templates
+  fs.mkdirSync(repo);
+  fs.cpSync(path.join(REPO, "config"), path.join(repo, "config"), { recursive: true });
+  const script = path.join(repo, "install", "setup.mjs");
+  const check = (out, lines) => {
+    for (const line of lines) {
+      if (/my harness/.test(line)) assert.match(line, /my harness clone/, `the clone's path is cut in two: ${line}`);
+      if (/my agent/.test(line)) assert.match(line, /my agent dir/, `the agent directory's path is cut in two: ${line}`);
+    }
+    return out;
+  };
+
+  // A declined Pi install: the command that runs setup again names both folders, in quotes, on one line.
+  const declined = path.join(base, "my agent dir");
+  const s = scriptedIo(["n", ...FIRST_RUN]);
+  await setup({ agentDir: declined, verify: false }, { repo, io: s.io, env: {}, platform: "linux", run: recorder().run, findPi: () => null });
+  const lines = linesOf(s.output());
+  assert.ok(lines.includes(`    node "${script}" --agent-dir "${declined}"`), "the command is whole, with both paths in quotes");
+  check(s.output(), lines);
+
+  // The launcher Pi's installer made, with and without a profile that puts it on the PATH.
+  for (const onPath of [true, false]) {
+    const agentDir = path.join(base, onPath ? "my agent dir on path" : "my agent dir off path");
+    const launcher = path.join(agentDir, "bin", "pi");
+    let installed = false;
+    const r = recorder((cmd) => {
+      if (cmd === "sh") installed = true;
+      return 0;
+    });
+    const run = scriptedIo(["", ...FIRST_RUN]);
+    await setup({ agentDir, verify: false }, { repo, io: run.io, env: {}, platform: "linux", run: r.run, findPi: () => (installed ? launcher : null), onShellPath: () => onPath });
+    const out = linesOf(run.output());
+    assert.ok(out.includes(`    "${launcher}"`), `the launcher is on a line of its own, in quotes (profile puts it on the PATH: ${onPath})`);
+    if (!onPath) assert.ok(out.includes(`    export PATH="${path.dirname(launcher)}:$PATH"`));
+    const at = out.indexOf("Pi loads the harness from this folder, so keep it where it is:");
+    assert.equal(out[at + 1], `    ${repo}`, "the clone's path is on a line of its own");
+    check(run.output(), out);
+  }
 });
