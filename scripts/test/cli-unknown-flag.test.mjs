@@ -17,6 +17,7 @@ const NODE_CLIS = [
   "bin/pi-rpc-worker.mjs",
   "bin/fleet-loop.mjs",
   "install/merge-config.mjs",
+  "install/setup.mjs",
   "install/antigravity.mjs",
   "pots/scripts/snap-triage.mjs",
 ];

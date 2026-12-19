@@ -23,7 +23,7 @@ Sources: `README.md`, `docs/harness-modes.md`, `evals/README.md`,
 | `packages/subq-harness/agents/`, `workflows/` | routed agent roster; `autonomous-feature` workflow |
 | `packages/subq-harness/skills/` | skills this package ships (see `VENDORED.md`) |
 | `config/` | templates the installer merges into `~/.pi/agent` (AGENTS.md, settings, mcp.json) |
-| `install/` | `install.ps1`, `install.sh`, `merge-config.mjs` (never touches `auth.json`) |
+| `install/` | `setup.mjs` (guided: asks for keys and settings, saves keys in `auth.json`), `install.ps1`, `install.sh`, `merge-config.mjs` (never touches `auth.json`) |
 | `bin/` | `pi-rpc-worker.mjs` (headless, worktree-isolated), `fleet-loop.mjs`, `pi-eval.mjs` |
 | `evals/` | eval library, suites, fixtures, baselines |
 

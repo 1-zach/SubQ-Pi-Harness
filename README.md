@@ -34,7 +34,7 @@ packages/subq-harness/     the Pi package (loaded from this clone)
   skills/                  eval-driven-development (ours) plus vendored TDD,
                            systematic-debugging, verification-before-completion
 config/                    templates merged into ~/.pi/agent by the installer
-install/                   install.ps1 / install.sh / merge-config.mjs
+install/                   setup.mjs (guided) / install.ps1 / install.sh / merge-config.mjs
 bin/                       pi-rpc-worker.mjs (headless, worktree-isolated runs),
                            fleet-loop.mjs (receipt-checked, supervised task loop),
                            pi-eval.mjs (eval suites, baselines, regression gate)
@@ -44,13 +44,48 @@ scripts/scan-secrets.mjs   secret scan (pre-commit hook and CI)
 docs/                      overview, modes guide, desktop setup, Pots runbook
 ```
 
-## Install or update a machine
+## Getting started
 
 Needs Node 22.19+ (Pots machines: 24+) and Pi from https://pi.dev.
 
+```bash
+git clone https://github.com/1-zach/SubQ-Pi-Harness.git
+cd SubQ-Pi-Harness
+node install/setup.mjs
+```
+
+The guided setup (same command on Windows, macOS and Linux) asks for:
+
+| What | Needed? | Default |
+|---|---|---|
+| Machine profile: `cli` (a desktop or laptop) or `pots` (a headless Pots bot) | yes | `cli` |
+| Whether you change the harness code itself (the `dev` role; turns on the git hooks) | yes | no |
+| Optional package groups (see [`docs/box-bootstrap.md`](docs/box-bootstrap.md)) | no | none |
+| Spend cap in US dollars (`subqHarness.budgetUsd`; 0 = no cap) | yes | 50 |
+| SubQ API key: SubQ Snap ranks every request and Savant is the 4M-token model | **required** | - |
+| Anthropic: sign in with your Claude account (`pi login anthropic`) or paste an API key | no | sign in |
+| DeepInfra API key: DeepSeek, MiMo, Kimi and GLM | no | skip |
+| DeepSeek API key: DeepSeek V4.1 Flash direct | no | skip |
+
+Keys are typed without echo, checked against the provider's own API (skip with
+`--no-verify`), and saved only in Pi's credential file `~/.pi/agent/auth.json`
+(mode 0600, outside the clone; setup refuses an agent directory inside the
+repository). A key already in your environment (`SUBQ_API_KEY`,
+`ANTHROPIC_API_KEY`, `DEEPINFRA_API_KEY`, `DEEPSEEK_API_KEY`) is used as is and
+not copied. Setup then shows what it will change, asks once, and runs the same
+config merge as the installers below. Re-run it any time: saved keys and
+earlier answers are the defaults, and with the same answers nothing changes.
+`node install/setup.mjs --help` lists the flags; `--dry-run` previews, and
+`--non-interactive` takes flags and defaults, saves no keys and fails if no
+SubQ key is available.
+
+### Scripted installs and updates
+
+The installers ask nothing; use them on machines you provision by script, or
+after `git pull`:
+
 ```powershell
-git clone https://github.com/<owner>/pi-subq-harness.git
-powershell -NoProfile -ExecutionPolicy Bypass -File pi-subq-harness\install\install.ps1 -Profile cli -Role dev
+powershell -NoProfile -ExecutionPolicy Bypass -File install\install.ps1 -Profile cli -Role dev
 ```
 
 or `install/install.sh --profile cli --role dev`. Add `--dry-run` / `-DryRun`
@@ -58,7 +93,8 @@ to preview. The installer merges config while keeping your own entries (except w
 backs up every file it changes, never touches `auth.json`, and refuses
 templates containing secrets. Re-run it after `git pull`; a second run reports
 no changes. Keys stay local: `SUBQ_API_KEY`, `pi login anthropic`, optional
-`DEEPINFRA_API_KEY` and `GITHUB_MCP_TOKEN`.
+`DEEPINFRA_API_KEY`, `DEEPSEEK_API_KEY` and `GITHUB_MCP_TOKEN` (or save them
+with `node install/setup.mjs`).
 
 Pots machines: see [`docs/pots-runbook.md`](docs/pots-runbook.md). The Pots
 installer refuses to run on a machine marked `dev`.

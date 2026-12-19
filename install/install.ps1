@@ -47,3 +47,4 @@ Write-Host "  - Anthropic: pi login anthropic (or ANTHROPIC_API_KEY)"
 if (-not $env:DEEPINFRA_API_KEY) { Write-Host "  - Optional: set DEEPINFRA_API_KEY to enable DeepSeek, MiMo, Kimi and GLM" }
 if (-not $env:GITHUB_MCP_TOKEN) { Write-Host "  - Optional: set GITHUB_MCP_TOKEN and enable the github server in ~/.pi/agent/mcp.json" }
 Write-Host "  - MCP sign-ins: /mcp-auth notion (Slack needs a registered Slack app)"
+Write-Host "Tip: node install\setup.mjs asks for the keys and saves them in Pi's auth.json."
