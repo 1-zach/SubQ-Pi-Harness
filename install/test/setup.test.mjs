@@ -849,7 +849,7 @@ test("everything a first run prints, questions included, fits an 80-column termi
     ["a dev machine whose git hooks fail", ["", "y", "", "", SUBQ_KEY, "3", "", "", "y"], { ...noPi, run: recorder((cmd) => (cmd === "git" ? 128 : 0)).run }],
   ]) {
     const s = scriptedIo(answers);
-    await setup({ agentDir: tempAgentDir(t), verify: false }, { io: s.io, env: {}, platform: "linux", ...deps, io: s.io });
+    await setup({ agentDir: tempAgentDir(t), verify: false }, { io: s.io, env: {}, platform: "linux", ...deps });
     const out = s.output();
     // A command (or a path) the person copies is kept whole on purpose: pasted in two halves it does something else.
     const isCommand = (line) => /^ {2,}(node|npm|export|git|pots|sh|\/|[A-Za-z]:\\)/.test(line);
