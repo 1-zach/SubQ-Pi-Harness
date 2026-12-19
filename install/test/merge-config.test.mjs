@@ -468,3 +468,25 @@ test("a byte-order mark at the start of a config file is ignored, and a broken m
     }
   }
 });
+
+test("an empty config file is the same as a missing one, and a machine-role.json with a byte-order mark still counts", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-"));
+  try {
+    // A file left empty by a crash or created with `touch`: nothing in it to keep, nothing to refuse.
+    fs.writeFileSync(path.join(dir, "settings.json"), "");
+    fs.writeFileSync(path.join(dir, "models.json"), "  \n");
+    fs.writeFileSync(path.join(dir, "mcp.json"), "\uFEFF");
+    const first = run({ agentDir: dir, profile: "cli", role: "dev" });
+    assert.ok(first.written, "an empty file does not stop the merge");
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "settings.json"), "utf8")).defaultProvider, "subq-router");
+
+    // PowerShell 5.1 writes a BOM into a file it creates with -Encoding UTF8. The role in it is still the role.
+    const roleFile = path.join(dir, "state", "machine-role.json");
+    fs.writeFileSync(roleFile, `\uFEFF${fs.readFileSync(roleFile, "utf8")}`);
+    const again = run({ agentDir: dir, profile: "cli", role: "dev" });
+    assert.equal(again.written, false, "the next run changes nothing");
+    assert.deepEqual(again.changes ?? [], []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

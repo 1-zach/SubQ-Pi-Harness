@@ -63,7 +63,8 @@ export function parseArgs(argv) {
 
 const readJson = (file, fallback) => {
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
+    // A byte-order mark (PowerShell 5.1 and some Windows editors add one) is not part of the JSON.
+    return JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
   } catch {
     return fallback;
   }
@@ -304,11 +305,12 @@ export function run(opts) {
 
   const settingsText = fileText("settings.json");
   const parseObject = (text, file) => {
-    if (!text) return {};
+    // A byte-order mark (some Windows editors and PowerShell 5.1's -Encoding UTF8 add one) is not part of the JSON.
+    const json = text?.replace(/^\uFEFF/, "");
+    if (!json?.trim()) return {}; // a missing or empty file holds nothing yet
     let value;
     try {
-      // A byte-order mark (some Windows editors and PowerShell 5.1's -Encoding UTF8 add one) is not part of the JSON.
-      value = JSON.parse(text.replace(/^\uFEFF/, ""));
+      value = JSON.parse(json);
     } catch (error) {
       throw new Error(`${file} is not valid JSON: ${error.message}`, { cause: error });
     }
