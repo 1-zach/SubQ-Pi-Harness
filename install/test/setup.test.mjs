@@ -339,6 +339,7 @@ test("turning Pots on makes this a Pots machine and runs the Pots kit installer"
   assert.equal(kit.env.PI_CODING_AGENT_DIR, agentDir, "the kit reads the machine role setup just wrote");
   assert.match(flat(s.output()), /full control of this computer/);
   assert.match(s.output(), /Finish Pots with the steps/);
+  assert.doesNotMatch(s.output(), /development machine/, "a machine that is not marked dev is not told that it is");
 
   // Once Pots is installed, a re-run doesn't install it again.
   const again = recorder();
@@ -368,9 +369,15 @@ test("a machine marked dev never gets Pots", async (t) => {
   const r = recorder((cmd) => (cmd === "pots" ? 1 : 0));
   const s = scriptedIo(["y", "", "", "", SUBQ_KEY, "3", "", "", "y"]); // Pots: yes (refused), dev: keep yes, ...
   await setup({ agentDir, verify: false }, { io: s.io, env: {}, hasPi: () => true, run: r.run, platform: "linux", nodeVersion: "24.1.0" });
-  assert.match(s.output(), /marked as a development machine[\s\S]*Pots stays off/);
+  assert.match(flat(s.output()), /marked as a development machine[\s\S]*Pots stays off/);
   assert.ok(!r.lines().some((l) => l.startsWith("bash ")));
   assert.equal(JSON.parse(fs.readFileSync(path.join(agentDir, "state", "machine-role.json"), "utf8")).role, "dev");
+
+  // Someone who answers no to Pots on that machine is not told it was refused.
+  const no = scriptedIo(["n", "", "", "", "", "3", "", ""]);
+  await setup({ agentDir, verify: false }, { io: no.io, env: {}, hasPi: () => true, run: r.run, platform: "linux", nodeVersion: "24.1.0" });
+  assert.equal(no.left(), 0);
+  assert.doesNotMatch(no.output(), /development machine/);
 
   const before = fs.readdirSync(agentDir).sort();
   await assert.rejects(
