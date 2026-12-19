@@ -46,7 +46,7 @@ The pinned version is `pi-durable-bot` **0.9.1**, which was npm `latest` on 2026
 ## 2. Install
 
 ```sh
-git clone git@github.com:<owner>/pi-subq-harness.git ~/src/pi-subq-harness     # keep repos outside ~/.pots
+git clone https://github.com/1-zach/SubQ-Pi-Harness.git ~/src/pi-subq-harness     # keep repos outside ~/.pots
 cd ~/src/pi-subq-harness
 ./pots/install-pots.sh --yes-this-is-a-pots-machine                       # Linux / macOS
 ```

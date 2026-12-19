@@ -147,11 +147,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File install\install.ps1 -Profile
 ```
 
 Add `--dry-run` / `-DryRun` to preview. The installer merges config while
-keeping your own entries, except where the fleet sets a value: the default
-provider, model and thinking level, cache warming, the retry, notices and
-compaction overrides, the providers and models it ships, and `enabled` and
-`exposure` of every MCP server it ships (so a `github` server you switched on is
-switched off again by the next run). It writes `settings.json`, `models.json`,
+keeping your own entries, except for the values the harness owns and sets again
+on every run: the default provider, model and thinking level, cache warming, the
+retry, notices and compaction overrides, the providers and models it ships, and
+`enabled` and `exposure` of every MCP server it ships (so a `github` server you
+switched on is switched off again by the next run). It writes `settings.json`, `models.json`,
 `mcp.json`, `AGENTS.md`, `extensions/` and `state/` under `~/.pi/agent`, backs
 up every file it changes to `~/.pi/agent/backups/`, never touches `auth.json`,
 and refuses templates containing secrets. Re-run it after `git pull`; a second
