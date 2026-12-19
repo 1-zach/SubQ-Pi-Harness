@@ -440,3 +440,31 @@ test("linkSkill never touches a real folder, and replaces its own stale link", (
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test("a byte-order mark at the start of a config file is ignored, and a broken models.json or mcp.json is refused with the file named", () => {
+  // PowerShell 5.1's Set-Content -Encoding UTF8 and some editors write a BOM. JSON.parse chokes on it.
+  const dir = seedAgentDir();
+  try {
+    for (const file of ["settings.json", "models.json", "mcp.json"]) {
+      const target = path.join(dir, file);
+      fs.writeFileSync(target, `\uFEFF${fs.readFileSync(target, "utf8")}`);
+    }
+    const first = run({ agentDir: dir, profile: "cli", role: "dev" });
+    assert.ok(first.written, "a BOM does not stop the merge");
+    assert.equal(run({ agentDir: dir, profile: "cli", role: "dev" }).written, false, "and the next run changes nothing");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  for (const [file, pattern] of [
+    ["models.json", /models\.json is not valid JSON/],
+    ["mcp.json", /mcp\.json is not valid JSON/],
+  ]) {
+    const broken = seedAgentDir();
+    try {
+      fs.writeFileSync(path.join(broken, file), "{ not json");
+      assert.throws(() => run({ agentDir: broken, profile: "cli", role: "dev" }), pattern);
+    } finally {
+      fs.rmSync(broken, { recursive: true, force: true });
+    }
+  }
+});

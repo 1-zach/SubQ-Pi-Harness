@@ -7,9 +7,13 @@
 //
 // - Idempotent: a second run reports 0 changes.
 // - Non-destructive: unknown settings, packages (e.g. machine-local ones),
-//   providers, models and MCP servers are kept; existing MCP servers and
-//   extensions are never overwritten; your harness mode/preset/tier3 and any
-//   existing budget or price overrides are never touched.
+//   providers, models and MCP servers are kept; existing extensions are never
+//   overwritten; your harness mode/preset/tier3 and any existing budget or
+//   price overrides are never touched. The template does own a few values and
+//   re-applies them on every run: the default provider/model/thinking level,
+//   cache warming, retry, notices and compaction overrides, the fields of the
+//   providers and the models it ships, and `enabled`/`exposure` of every MCP
+//   server it ships (a server you switched on is switched off again).
 // - Opt-in package groups (settings.fragment.json "packagesExtras") are added
 //   only with --extras; a later run without the flag leaves them in place
 //   (like packagesUi under the pots profile). Unknown group names are an error.
@@ -303,7 +307,8 @@ export function run(opts) {
     if (!text) return {};
     let value;
     try {
-      value = JSON.parse(text);
+      // A byte-order mark (some Windows editors and PowerShell 5.1's -Encoding UTF8 add one) is not part of the JSON.
+      value = JSON.parse(text.replace(/^\uFEFF/, ""));
     } catch (error) {
       throw new Error(`${file} is not valid JSON: ${error.message}`, { cause: error });
     }
@@ -315,12 +320,14 @@ export function run(opts) {
   plan("settings.json", settingsText, settingsText && stable(currentSettings) === stable(settings) ? settingsText : stable(settings));
 
   const modelsText = fileText("models.json");
-  const models = mergeModels(modelsText ? JSON.parse(modelsText) : {}, readJson(path.join(configDir, "models.json"), {}));
-  plan("models.json", modelsText, modelsText && stable(JSON.parse(modelsText)) === stable(models) ? modelsText : stable(models));
+  const currentModels = parseObject(modelsText, "models.json");
+  const models = mergeModels(currentModels, readJson(path.join(configDir, "models.json"), {}));
+  plan("models.json", modelsText, modelsText && stable(currentModels) === stable(models) ? modelsText : stable(models));
 
   const mcpText = fileText("mcp.json");
-  const mcp = mergeMcp(mcpText ? JSON.parse(mcpText) : {}, readJson(path.join(configDir, "mcp.json"), {}));
-  plan("mcp.json", mcpText, mcpText && stable(JSON.parse(mcpText)) === stable(mcp) ? mcpText : stable(mcp));
+  const currentMcp = parseObject(mcpText, "mcp.json");
+  const mcp = mergeMcp(currentMcp, readJson(path.join(configDir, "mcp.json"), {}));
+  plan("mcp.json", mcpText, mcpText && stable(currentMcp) === stable(mcp) ? mcpText : stable(mcp));
 
   const agentsText = fileText("AGENTS.md");
   plan("AGENTS.md", agentsText, mergeAgentsMd(agentsText, fs.readFileSync(path.join(configDir, "AGENTS.md"), "utf8")));
