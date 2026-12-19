@@ -358,7 +358,7 @@ function defaultFindPi(runCmd, agentDir) {
 const PI_NPM_ARGS = ["install", "-g", "--ignore-scripts", "@earendil-works/pi-coding-agent@1"];
 const PI_NPM_COMMAND = `npm ${PI_NPM_ARGS.join(" ")}`;
 const PI_DOWNLOAD_HINT = "Check that this computer can reach https://pi.dev (internet connection, proxy or firewall). More ways to install Pi: https://pi.dev";
-const PI_NPM_HINT = "If npm said EACCES (permission denied), its global folder isn't writable by your account: install Node.js with nvm or fnm in your home folder, or run `npm config set prefix ~/.npm-global` and add ~/.npm-global/bin to your PATH. More ways to install Pi: https://pi.dev";
+const PI_NPM_HINT = "If npm said EACCES (permission denied), its global folder isn't writable by your account. Install Node.js with nvm or fnm in your home folder, or give npm a folder of your own:\n  npm config set prefix ~/.npm-global\nThen add ~/.npm-global/bin to your PATH. More ways to install Pi: https://pi.dev";
 
 /**
  * How to install Pi here: Pi's official installer (https://pi.dev), or npm when
@@ -418,6 +418,8 @@ export async function setup(opts, deps = {}) {
   const repo = deps.repo ?? REPO;
   const say = io.say;
   // Long messages are broken at spaces: a terminal breaks a long line at the window edge, mid-word.
+  // A command the person has to copy goes on a line of its own, indented, which wrapText keeps whole:
+  // pasted in two halves, `node` alone starts the Node REPL.
   const sayWrapped = (text, first = "", rest = "") => {
     for (const line of wrapText(text, { first, rest })) say(line);
   };
@@ -480,14 +482,14 @@ export async function setup(opts, deps = {}) {
   const problems = [];
   // What to tell the person about Pi at the end, when it is still missing.
   let piTodo = interactive
-    ? `Install Pi: run setup again and say yes when it offers to (${rerun}), or follow https://pi.dev and then run setup again`
-    : `Install Pi: run ${rerun} --install-pi, or follow https://pi.dev and then run setup again`;
+    ? `Install Pi: run setup again and say yes when it offers to, or follow https://pi.dev and then run setup again:\n    ${rerun}`
+    : `Install Pi: follow https://pi.dev, or let setup do it:\n    ${rerun} --install-pi`;
   if (!piCmd) {
     const method = piInstallCommand(platform, commandRuns);
     say("Pi isn't installed on this computer yet (https://pi.dev).");
     if (!method) {
       sayWrapped("Setup can't install it here: that needs curl or npm. Setup still saves your config; install Pi, then re-run setup.");
-      piTodo = `Install Pi by following https://pi.dev (setup needs curl or npm to do it for you), then run setup again (${rerun})`;
+      piTodo = `Install Pi by following https://pi.dev (setup needs curl or npm to do it for you), then run setup again:\n    ${rerun}`;
       if (opts.installPi) problems.push("Pi is not installed: setup needs curl or npm to install it");
     } else {
       let install = opts.installPi ?? false;
@@ -663,7 +665,7 @@ export async function setup(opts, deps = {}) {
       potsBlocked = true;
       say("");
       sayWrapped("Pots can't be installed from the root account (its installer refuses it). Setup keeps the Pots configuration and doesn't install Pots.");
-      todo.push(`Sign in as a standard (non-admin) user and run setup again to install Pots: ${rerun}`);
+      todo.push(`Sign in as a standard (non-admin) user and run setup again to install Pots:\n    ${rerun}`);
       problems.push("Pots is not installed: its installer refuses the root account");
     } else if (nodeMajor >= 24) {
       potsKit = kit;
@@ -672,12 +674,12 @@ export async function setup(opts, deps = {}) {
       potsBlocked = true;
       say("");
       sayWrapped(`Pots needs Node.js 24 or newer; this is ${nodeMajor}. Setup saves the Pots config but doesn't install Pots yet.`);
-      todo.push(`Install Node.js 24 or newer (https://nodejs.org), then run setup again to install Pots: ${rerun}`);
+      todo.push(`Install Node.js 24 or newer (https://nodejs.org), then run setup again to install Pots:\n    ${rerun}`);
       problems.push(`Pots is not installed: it needs Node.js 24 or newer (this is ${nodeMajor})`);
     }
   }
   if (profile !== "pots" && previous.profile === "pots" && commandRuns("pots")) {
-    todo.push("Pots is still installed. To remove it: pots service uninstall, then npm uninstall -g pi-durable-bot (docs/pots-runbook.md)");
+    todo.push("Pots is still installed. To remove it (docs/pots-runbook.md), run:\n    pots service uninstall\n    npm uninstall -g pi-durable-bot");
   }
 
   say("");
@@ -721,7 +723,7 @@ export async function setup(opts, deps = {}) {
     const hooks = runCmd("git", ["-C", repo, "config", "core.hooksPath", ".githooks"], { shell: false });
     if (hooks.status !== 0) {
       say("Couldn't turn on this repo's git hooks (is this folder a git clone, and is git installed?).");
-      todo.push("Turn on the git hooks yourself, from the clone: git config core.hooksPath .githooks");
+      todo.push("Turn on the git hooks yourself, from the clone:\n    git config core.hooksPath .githooks");
       problems.push("The git hooks are not on");
     }
   }
@@ -741,13 +743,13 @@ export async function setup(opts, deps = {}) {
     if (piCmd) say("Pi is installed.");
     else if (run.status === 0) {
       say("Pi's installer finished, but the pi command can't be found yet.");
-      piTodo = `Open a new terminal and run: pi --version. If it isn't found, follow https://pi.dev and then run setup again (${rerun})`;
+      piTodo = `Open a new terminal and run: pi --version. If it isn't found, follow https://pi.dev and then run setup again:\n    ${rerun}`;
     } else {
       say("Pi's install did not finish.");
       sayWrapped(piInstall.failHint);
       // The official installer needs pi.dev; npm may still reach its own registry.
       if (piInstall.official && commandRuns("npm")) sayWrapped(`You can also install Pi with npm:\n  ${PI_NPM_COMMAND}`);
-      piTodo = `Install Pi (see the hint above), then run setup again: ${rerun}`;
+      piTodo = `Install Pi (see the hint above), then run setup again:\n    ${rerun}`;
       problems.push("Pi is not installed: its installer did not finish");
     }
     if (piCmd && piCmd !== "pi") todo.push(`Open a new terminal so the pi command is on your PATH (for now: ${/\s/.test(piCmd) ? `"${piCmd}"` : piCmd})`);
@@ -763,7 +765,7 @@ export async function setup(opts, deps = {}) {
     if (run.status === 0) todo.push("Finish Pots with the steps the Pots installer printed above (pots login, pots init, Slack sign-in); see docs/pots-runbook.md");
     else {
       say("The Pots installer stopped; its message above says why.");
-      todo.push(`Fix what the Pots installer reported above, then run setup again to install Pots: ${rerun}`);
+      todo.push(`Fix what the Pots installer reported above, then run setup again to install Pots:\n    ${rerun}`);
       problems.push("Pots is not installed: its installer did not finish");
     }
   } else if (profile === "pots" && !potsBlocked) {
