@@ -367,9 +367,8 @@ function defaultFindPi(runCmd, agentDir) {
 export function profilePutsOnPath(dir, home = os.homedir()) {
   const files = [".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc", ".zprofile", ".zshenv", path.join(".config", "fish", "config.fish")];
   const spellings = [dir];
-  const inHome = path.relative(home, dir);
-  if (inHome && !inHome.startsWith("..") && !path.isAbsolute(inHome)) {
-    const rel = inHome.split(path.sep).join("/");
+  if (isInside(dir, home)) {
+    const rel = path.relative(home, dir).split(path.sep).join("/");
     spellings.push(`$HOME/${rel}`, `\${HOME}/${rel}`, `~/${rel}`);
   }
   for (const file of files) {
