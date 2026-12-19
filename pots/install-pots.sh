@@ -112,7 +112,11 @@ command -v npm >/dev/null 2>&1 || die "npm is required"
 latest="$(npm view pi-durable-bot version 2>/dev/null || true)"   # read-only registry query
 say "pi-durable-bot: pinned $version, registry latest ${latest:-unknown}"
 if [ -n "$latest" ] && [ "$latest" != "$version" ]; then
-  say "note: a different version ($latest) is published. This kit installs the tested one ($version). To use another, read its changelog first, then pass --pots-version=X.Y.Z."
+  if [ "$version" = "$PINNED_VERSION" ]; then
+    say "note: a different version ($latest) is published. This kit installs the tested one ($PINNED_VERSION). To use another, read its changelog first, then pass --pots-version=X.Y.Z."
+  else
+    say "note: installing $version, as you asked with --pots-version. This kit was tested with $PINNED_VERSION; the registry's latest is $latest."
+  fi
 fi
 installed="$(npm ls -g pi-durable-bot --depth=0 --json 2>/dev/null \
   | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);process.stdout.write(((j.dependencies||{})["pi-durable-bot"]||{}).version||"")}catch{}})' \

@@ -133,7 +133,11 @@ $latest = (Invoke-NativeQuiet 'npm.cmd' @('view', 'pi-durable-bot', 'version')).
 if ([string]::IsNullOrEmpty($latest)) { $latestShown = 'unknown' } else { $latestShown = $latest }
 Write-Say "pi-durable-bot: pinned $version, registry latest $latestShown"
 if (-not [string]::IsNullOrEmpty($latest) -and $latest -ne $version) {
-  Write-Say "note: a different version ($latest) is published. This kit installs the tested one ($version). To use another, read its changelog first, then pass -PotsVersion X.Y.Z."
+  if ($version -eq $PinnedVersion) {
+    Write-Say "note: a different version ($latest) is published. This kit installs the tested one ($PinnedVersion). To use another, read its changelog first, then pass -PotsVersion X.Y.Z."
+  } else {
+    Write-Say "note: installing $version, as you asked with -PotsVersion. This kit was tested with $PinnedVersion; the registry's latest is $latest."
+  }
 }
 
 $installed = ''
