@@ -46,7 +46,8 @@ docs/                      overview, modes guide, desktop setup, Pots runbook
 
 ## Getting started
 
-Needs Node 22.19+ (Pots machines: 24+) and Pi from https://pi.dev.
+Needs Node 22.19+ (Pots machines: 24+) and git. Setup installs Pi for you if
+it is missing.
 
 ```bash
 git clone https://github.com/1-zach/SubQ-Pi-Harness.git
@@ -58,8 +59,9 @@ The guided setup (same command on Windows, macOS and Linux) asks for:
 
 | What | Needed? | Default |
 |---|---|---|
-| Machine profile: `cli` (a desktop or laptop) or `pots` (a headless Pots bot) | yes | `cli` |
-| Whether you change the harness code itself (the `dev` role; turns on the git hooks) | yes | no |
+| Install Pi now, if it is missing (Pi's official installer from https://pi.dev; npm when there is no curl) | yes | yes |
+| Pots on or off: on makes this a dedicated Pots machine and installs the Pots kit | yes | off |
+| Whether you change the harness code itself (the `dev` role; turns on the git hooks; not asked when Pots is on) | yes | no |
 | Optional package groups (see [`docs/box-bootstrap.md`](docs/box-bootstrap.md)) | no | none |
 | Spend cap in US dollars (`subqHarness.budgetUsd`; 0 = no cap) | yes | 50 |
 | SubQ API key: SubQ Snap ranks every request and Savant is the 4M-token model | **required** | - |
@@ -73,11 +75,20 @@ Keys are typed without echo, checked against the provider's own API (skip with
 repository). A key already in your environment (`SUBQ_API_KEY`,
 `ANTHROPIC_API_KEY`, `DEEPINFRA_API_KEY`, `DEEPSEEK_API_KEY`) is used as is and
 not copied. Setup then shows what it will change, asks once, and runs the same
-config merge as the installers below. Re-run it any time: saved keys and
+config merge as the installers below. Installing Pi, installing Pots and the
+Claude sign-in run last, after the config and keys are saved. Re-run it any time: saved keys and
 earlier answers are the defaults, and with the same answers nothing changes.
 `node install/setup.mjs --help` lists the flags; `--dry-run` previews, and
-`--non-interactive` takes flags and defaults, saves no keys and fails if no
-SubQ key is available.
+`--non-interactive` takes flags and defaults, saves no keys, installs Pi only
+with `--install-pi`, and fails if no SubQ key is available.
+
+Pots gets full control of the computer with no approval step, so turn it on
+only for a dedicated machine and a standard (non-admin) account. Turning it on
+sets the machine role to `pots` and runs `pots/install-pots.sh` (or
+`install-pots.ps1` on Windows), which installs the pinned `pi-durable-bot` and
+prints the steps that are yours (`pots login`, `pots init`, the Slack sign-in).
+Setup refuses Pots on a machine marked `dev`. Turning Pots off doesn't remove
+it; setup prints how. `--pots` and `--no-pots` answer the question from a script.
 
 ### Scripted installs and updates
 

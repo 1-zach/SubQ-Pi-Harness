@@ -8,7 +8,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkKey, isInside, keyProblem, keySource, KEY_PROVIDERS, parseArgs, parseBudget, setup, SetupCancelled, verifyRequest } from "../setup.mjs";
+import { checkKey, isInside, keyProblem, keySource, KEY_PROVIDERS, parseArgs, parseBudget, piInstallCommand, potsKitCommand, setup, SetupCancelled, verifyRequest } from "../setup.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SETUP = path.resolve(here, "..", "setup.mjs");
@@ -40,10 +40,11 @@ function scriptedIo(answers) {
   };
 }
 
-const noPi = { hasPi: () => false, run: () => ({ status: 0 }) };
+// Pi is "installed" and every command "works": no installer runs and no Pi question is asked.
+const noPi = { hasPi: () => true, run: () => ({ status: 0 }) };
 const fetchStatus = (status) => async () => ({ status });
 
-// profile, dev?, extras, budget, subq key, anthropic choice, deepinfra key, deepseek key, go ahead
+// Pots on?, dev?, extras, budget, subq key, anthropic choice, deepinfra key, deepseek key, go ahead
 const FIRST_RUN = ["", "n", "", "25", SUBQ_KEY, "3", INFRA_KEY, "", "y"];
 
 test("a first run asks for everything, saves the keys privately and never prints them", async (t) => {
@@ -124,7 +125,7 @@ test("a value Pi would run as a command is never saved", async (t) => {
 test("keys already in the environment are not asked for and not copied to auth.json", async (t) => {
   const agentDir = tempAgentDir(t);
   const env = { SUBQ_API_KEY: SUBQ_KEY, ANTHROPIC_API_KEY: "test-anthropic-key", DEEPINFRA_API_KEY: INFRA_KEY };
-  const s = scriptedIo(["", "", "", "", "", "y"]); // profile, dev, extras, budget, DeepSeek skip, go
+  const s = scriptedIo(["", "", "", "", "", "y"]); // Pots, dev, extras, budget, DeepSeek skip, go
   await setup({ agentDir, verify: false }, { io: s.io, env, ...noPi });
   assert.equal(s.left(), 0);
   assert.match(s.output(), /Using SUBQ_API_KEY from your environment/);
@@ -148,7 +149,7 @@ test("the dev role turns on the git hooks", async (t) => {
   const agentDir = tempAgentDir(t);
   const calls = [];
   const s = scriptedIo(["", "y", "", "", SUBQ_KEY, "3", "", "", "y"]);
-  await setup({ agentDir, verify: false }, { io: s.io, env: {}, hasPi: () => false, run: (cmd, args) => {
+  await setup({ agentDir, verify: false }, { io: s.io, env: {}, hasPi: () => true, run: (cmd, args) => {
     calls.push([cmd, ...args].join(" "));
     return { status: 0 };
   } });
@@ -202,6 +203,14 @@ test("parseArgs, parseBudget, keyProblem, isInside, keySource", () => {
   assert.throws(() => parseArgs(["--profile", "x"]), /cli or pots/);
   assert.throws(() => parseArgs(["--role", "boss"]), /dev, cli or pots/);
   assert.throws(() => parseArgs(["--budget-usd", "-5"]), /0 or more/);
+  assert.equal(parseArgs(["--pots"]).profile, "pots");
+  assert.equal(parseArgs(["--no-pots"]).profile, "cli");
+  assert.equal(parseArgs(["--pots", "--profile", "pots"]).profile, "pots");
+  assert.throws(() => parseArgs(["--pots", "--no-pots"]), /can't both/);
+  assert.throws(() => parseArgs(["--pots", "--profile", "cli"]), /conflicts/);
+  assert.throws(() => parseArgs(["--pots", "--role", "dev"]), /never run on a development machine/);
+  assert.equal(parseArgs(["--install-pi"]).installPi, true);
+  assert.equal(parseArgs(["--no-install-pi"]).installPi, false);
   assert.deepEqual(parseArgs(["-y", "--no-verify", "--extras", "a, b", "--budget-usd", "$12.5"]), { dryRun: false, nonInteractive: true, verify: false, extras: ["a", "b"], budgetUsd: 12.5 });
   assert.equal(parseBudget("off"), 0);
   assert.equal(parseBudget("abc"), null);
@@ -215,6 +224,136 @@ test("parseArgs, parseBudget, keyProblem, isInside, keySource", () => {
   assert.equal(keySource(anthropic, { env: { ANTHROPIC_OAUTH_TOKEN: "t" }, auth: {} }), "env");
   assert.equal(keySource(anthropic, { env: {}, auth: { anthropic: { type: "oauth" } } }), "auth.json");
   assert.equal(keySource(anthropic, { env: { ANTHROPIC_API_KEY: "  " }, auth: {} }), null);
+});
+
+/** A command runner that records calls; `status(cmd, args)` decides each exit status (default 0). */
+function recorder(status = () => 0) {
+  const calls = [];
+  const run = (cmd, args, o = {}) => {
+    calls.push({ line: [cmd, ...args].join(" "), interactive: Boolean(o.interactive), env: o.env, shell: o.shell });
+    return { status: status(cmd, args) };
+  };
+  return { calls, run, lines: () => calls.map((c) => c.line) };
+}
+
+test("a missing Pi is installed with Pi's own installer after the config and keys are saved", async (t) => {
+  const agentDir = tempAgentDir(t);
+  const launcher = path.join(agentDir, "bin", "pi");
+  let installed = false;
+  let keysSavedFirst = false;
+  const r = recorder((cmd) => {
+    if (cmd === "sh") {
+      keysSavedFirst = fs.existsSync(path.join(agentDir, "auth.json")) && fs.existsSync(path.join(agentDir, "settings.json"));
+      installed = true;
+    }
+    return 0;
+  });
+  let closed = false;
+  const s = scriptedIo(["", ...FIRST_RUN]); // Enter: yes, install Pi
+  s.io.close = () => (closed = true);
+  await setup({ agentDir, verify: false }, { io: s.io, env: {}, platform: "linux", run: r.run, findPi: () => (installed ? launcher : null) });
+  const install = r.calls.find((c) => c.line.startsWith("sh "));
+  assert.equal(install.line, "sh -c curl -fsSL https://pi.dev/install.sh | sh");
+  assert.ok(install.interactive, "the installer gets the terminal");
+  assert.ok(keysSavedFirst, "config and keys are written before the installer runs");
+  assert.ok(closed, "setup stops reading the terminal before handing it over");
+  assert.ok(r.lines().includes(`${launcher} --list-models`), "the new Pi is found even though PATH is unchanged");
+  assert.match(s.output(), /Setup will:[\s\S]*install Pi with Pi's official installer/);
+  assert.match(s.output(), /Open a new terminal so the pi command is on your PATH/);
+});
+
+test("saying no to installing Pi saves the config and leaves Pi on the to-do list", async (t) => {
+  const agentDir = tempAgentDir(t);
+  const r = recorder();
+  const s = scriptedIo(["n", ...FIRST_RUN]);
+  await setup({ agentDir, verify: false }, { io: s.io, env: {}, platform: "linux", run: r.run, findPi: () => null });
+  assert.ok(!r.lines().some((l) => l.startsWith("sh ") || l.includes("--list-models")));
+  assert.match(s.output(), /Install Pi: re-run this setup and let it install Pi/);
+  // --non-interactive installs Pi only when asked to
+  const quiet = tempAgentDir(t);
+  const q = recorder();
+  await setup({ agentDir: quiet, nonInteractive: true, verify: false }, { io: scriptedIo([]).io, env: { SUBQ_API_KEY: SUBQ_KEY }, platform: "linux", run: q.run, findPi: () => null });
+  assert.ok(!q.lines().some((l) => l.startsWith("sh ")));
+  const asked = tempAgentDir(t);
+  const a = recorder();
+  await setup({ agentDir: asked, nonInteractive: true, installPi: true, verify: false }, { io: scriptedIo([]).io, env: { SUBQ_API_KEY: SUBQ_KEY }, platform: "linux", run: a.run, findPi: () => null });
+  assert.ok(a.lines().includes("sh -c curl -fsSL https://pi.dev/install.sh | sh"));
+});
+
+test("piInstallCommand and potsKitCommand pick the right installer", () => {
+  const has = (...cmds) => (c) => cmds.includes(c);
+  const win = piInstallCommand("win32", has());
+  assert.deepEqual([win.cmd, win.args.at(-1), win.shell], ["powershell", "irm https://pi.dev/install.ps1 | iex", false], "the pipe is PowerShell's, not cmd.exe's");
+  assert.equal(piInstallCommand("darwin", has("curl", "npm")).args.at(-1), "curl -fsSL https://pi.dev/install.sh | sh");
+  assert.deepEqual(piInstallCommand("linux", has("npm")).args, ["install", "-g", "--ignore-scripts", "@earendil-works/pi-coding-agent@1"]);
+  assert.equal(piInstallCommand("linux", has()), null);
+  assert.equal(potsKitCommand("linux", "/r").args.at(-1), "--yes-this-is-a-pots-machine");
+  assert.equal(potsKitCommand("win32", "C:\\r").args.at(-1), "-YesThisIsAPotsMachine");
+});
+
+test("turning Pots on makes this a Pots machine and runs the Pots kit installer", async (t) => {
+  const agentDir = tempAgentDir(t);
+  const r = recorder((cmd) => (cmd === "pots" ? 1 : 0)); // Pots isn't installed yet
+  const s = scriptedIo(["y", "", "", SUBQ_KEY, "3", "", "", "y"]); // Pots on (no dev question), extras, budget, keys, go
+  await setup({ agentDir, verify: false }, { io: s.io, env: {}, hasPi: () => true, run: r.run, platform: "linux", nodeVersion: "24.1.0" });
+  assert.equal(s.left(), 0);
+  assert.ok(!s.prompts.some((p) => /harness code/.test(p.q)), "a Pots machine is never asked about the dev role");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(agentDir, "state", "machine-role.json"), "utf8")).role, "pots");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(agentDir, "state", "setup.json"), "utf8")).profile, "pots");
+  const kit = r.calls.find((c) => c.line.startsWith("bash "));
+  assert.match(kit.line, /pots[\\/]install-pots\.sh --yes-this-is-a-pots-machine$/);
+  assert.ok(kit.interactive);
+  assert.equal(kit.env.PI_CODING_AGENT_DIR, agentDir, "the kit reads the machine role setup just wrote");
+  assert.match(s.output(), /full control of this computer/);
+  assert.match(s.output(), /Finish Pots with the steps/);
+
+  // Once Pots is installed, a re-run doesn't install it again.
+  const again = recorder();
+  await setup({ agentDir, verify: false }, { io: scriptedIo(["", "", "", "", "3", "", ""]).io, env: {}, hasPi: () => true, run: again.run, platform: "linux", nodeVersion: "24.1.0" });
+  assert.ok(!again.lines().some((l) => l.startsWith("bash ")));
+});
+
+test("Pots on an old Node is configured but not installed", async (t) => {
+  const agentDir = tempAgentDir(t);
+  const r = recorder((cmd) => (cmd === "pots" ? 1 : 0));
+  const s = scriptedIo(["y", "", "", SUBQ_KEY, "3", "", "", "y"]);
+  await setup({ agentDir, verify: false }, { io: s.io, env: {}, hasPi: () => true, run: r.run, platform: "linux", nodeVersion: "22.19.0" });
+  assert.ok(!r.lines().some((l) => l.startsWith("bash ")));
+  assert.match(s.output(), /Pots needs Node\.js 24 or newer; this is 22/);
+  assert.match(s.output(), /Install Node\.js 24\+, then run pots\/install-pots\.sh --yes-this-is-a-pots-machine/);
+});
+
+test("a machine marked dev never gets Pots", async (t) => {
+  const agentDir = tempAgentDir(t);
+  fs.mkdirSync(path.join(agentDir, "state"));
+  fs.writeFileSync(path.join(agentDir, "state", "machine-role.json"), JSON.stringify({ role: "dev" }));
+  const r = recorder((cmd) => (cmd === "pots" ? 1 : 0));
+  const s = scriptedIo(["y", "", "", "", SUBQ_KEY, "3", "", "", "y"]); // Pots: yes (refused), dev: keep yes, ...
+  await setup({ agentDir, verify: false }, { io: s.io, env: {}, hasPi: () => true, run: r.run, platform: "linux", nodeVersion: "24.1.0" });
+  assert.match(s.output(), /marked as a development machine[\s\S]*Pots stays off/);
+  assert.ok(!r.lines().some((l) => l.startsWith("bash ")));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(agentDir, "state", "machine-role.json"), "utf8")).role, "dev");
+
+  const before = fs.readdirSync(agentDir).sort();
+  await assert.rejects(
+    setup({ agentDir, nonInteractive: true, profile: "pots", verify: false }, { io: scriptedIo([]).io, env: { SUBQ_API_KEY: SUBQ_KEY }, hasPi: () => true, run: r.run }),
+    /marked as a development machine/,
+  );
+  assert.deepEqual(fs.readdirSync(agentDir).sort(), before, "a refused --pots writes nothing");
+});
+
+test("turning Pots off leaves it installed and says how to remove it", async (t) => {
+  const agentDir = tempAgentDir(t);
+  fs.mkdirSync(path.join(agentDir, "state"));
+  fs.writeFileSync(path.join(agentDir, "state", "setup.json"), JSON.stringify({ profile: "pots", extras: [] }));
+  fs.writeFileSync(path.join(agentDir, "state", "machine-role.json"), JSON.stringify({ role: "pots" }));
+  const r = recorder(); // pots --version works: Pots is installed
+  const s = scriptedIo(["n", "", "", "", SUBQ_KEY, "3", "", "", "y"]);
+  await setup({ agentDir, verify: false }, { io: s.io, env: {}, hasPi: () => true, run: r.run, platform: "linux" });
+  assert.match(s.prompts[0].q, /Turn Pots on for this machine\? \[Y\/n\]/, "the earlier answer is the default");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(agentDir, "state", "machine-role.json"), "utf8")).role, "cli");
+  assert.match(s.output(), /Pots is still installed\. To remove it: pots service uninstall/);
+  assert.ok(!r.lines().some((l) => l.includes("uninstall")), "setup never removes Pots itself");
 });
 
 test("checkKey asks the provider's own models endpoint and reads only the status", async () => {
@@ -241,11 +380,15 @@ test("the CLI reads piped answers, keeps the key out of its output, and rejects 
   for (const k of KEY_PROVIDERS) delete env[k.env];
   delete env.ANTHROPIC_OAUTH_TOKEN;
   delete env.PI_CODING_AGENT_DIR;
+  env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), "setup-home-")); // so no real ~/.pi/agent/bin/pi is found
+  t.after(() => fs.rmSync(env.HOME, { recursive: true, force: true }));
 
-  const r = spawnSync(process.execPath, [SETUP, "--agent-dir", agentDir, "--no-verify"], { input: FIRST_RUN.join("\n") + "\n", env, encoding: "utf8", windowsHide: true });
+  // "n": don't install Pi (it is missing here), then the usual answers.
+  const r = spawnSync(process.execPath, [SETUP, "--agent-dir", agentDir, "--no-verify"], { input: ["n", ...FIRST_RUN].join("\n") + "\n", env, encoding: "utf8", windowsHide: true });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.ok(!(r.stdout + r.stderr).includes(SUBQ_KEY), "no key in the output");
   assert.match(r.stdout, /Setup is done/);
+  assert.match(r.stdout, /Pi isn't installed on this computer yet/);
   assert.equal(JSON.parse(fs.readFileSync(path.join(agentDir, "auth.json"), "utf8")).subq.key, SUBQ_KEY);
 
   const cancelled = spawnSync(process.execPath, [SETUP, "--agent-dir", tempAgentDir(t)], { input: "\n", env, encoding: "utf8", windowsHide: true });

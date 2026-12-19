@@ -55,6 +55,10 @@ cd ~/src/pi-subq-harness
 powershell -NoProfile -ExecutionPolicy Bypass -File .\pots\install-pots.ps1 -YesThisIsAPotsMachine   # Windows
 ```
 
+Or run the guided setup, `node install/setup.mjs`, and answer yes to "Turn Pots on for this machine?". It saves the
+harness config with the `pots` role, then runs the same installer for you (`--pots` answers from a script). It refuses
+on a machine marked `dev`, and skips the installer on Node older than 24.
+
 The installer does the following, in order:
 
 1. Checks the guards: the confirmation flag, the machine role and not-elevated.

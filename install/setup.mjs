@@ -2,13 +2,18 @@
 // ---------------------------------------------------------------------------
 // Guided setup: asks for what the harness needs, then installs it.
 //
-//   node install/setup.mjs [--profile cli|pots] [--role dev|cli|pots]
-//                          [--extras a,b] [--budget-usd <n>] [--agent-dir <dir>]
-//                          [--non-interactive] [--no-verify] [--dry-run]
+//   node install/setup.mjs [--install-pi | --no-install-pi] [--pots | --no-pots]
+//                          [--role dev|cli|pots] [--extras a,b] [--budget-usd <n>]
+//                          [--agent-dir <dir>] [--non-interactive] [--no-verify] [--dry-run]
 //
 // What it asks for (each has a default; press Enter to take it):
-// - the machine profile (cli or pots) and whether you work on the harness itself
-//   (the dev role, which also turns on this repo's git hooks);
+// - when Pi is missing: whether to install it now, with Pi's official installer
+//   (https://pi.dev/install.sh, or install.ps1 on Windows; npm when curl is missing);
+// - Pots on or off (default off). On makes this a Pots machine (profile and role
+//   "pots") and installs the Pots kit with pots/install-pots.sh or .ps1. Pots gets full
+//   control of the computer, so it is refused on a machine marked as a dev machine;
+// - otherwise, whether you work on the harness itself (the dev role, which also
+//   turns on this repo's git hooks);
 // - optional package groups (config/settings.fragment.json "packagesExtras");
 // - the spend cap (subqHarness.budgetUsd, 0 = no cap);
 // - API keys: SubQ (required: SubQ Snap ranks every request), Anthropic (a Claude
@@ -31,8 +36,12 @@
 // pass --no-verify: a 401 or 403 means the key was refused and you are asked
 // again; any other answer (or no network) is reported and the key is kept.
 //
+// Installers (Pi's, the Pots kit) and `pi login` run last, after the config and keys
+// are written, with the terminal handed over to them.
+//
 // --non-interactive asks nothing: it takes flags, earlier answers and defaults,
-// saves no keys, and fails if no SubQ key is available (SUBQ_API_KEY or auth.json).
+// saves no keys, installs Pi only with --install-pi, and fails if no SubQ key is
+// available (SUBQ_API_KEY or auth.json).
 // Dependency-free (Node built-ins only).
 // ---------------------------------------------------------------------------
 
@@ -88,6 +97,7 @@ export class SetupCancelled extends Error {
 
 export function parseArgs(argv) {
   const opts = { dryRun: false, nonInteractive: false, verify: true };
+  let pots;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const value = () => {
@@ -97,6 +107,9 @@ export function parseArgs(argv) {
     };
     if (a === "--help" || a === "-h") opts.help = true;
     else if (a === "--profile") opts.profile = value();
+    else if (a === "--pots" || a === "--no-pots") pots = pots === undefined || pots === (a === "--pots") ? a === "--pots" : null;
+    else if (a === "--install-pi") opts.installPi = true;
+    else if (a === "--no-install-pi") opts.installPi = false;
     else if (a === "--role") opts.role = value();
     else if (a === "--extras") opts.extras = value().split(",").map((x) => x.trim()).filter(Boolean);
     else if (a === "--budget-usd") opts.budgetUsd = parseBudget(value());
@@ -107,6 +120,13 @@ export function parseArgs(argv) {
     else throw new Error(`Unknown option: ${a}`);
   }
   if (opts.profile !== undefined && !["cli", "pots"].includes(opts.profile)) throw new Error("--profile must be cli or pots");
+  if (pots === null) throw new Error("--pots and --no-pots can't both be given");
+  if (pots !== undefined) {
+    const profile = pots ? "pots" : "cli";
+    if (opts.profile !== undefined && opts.profile !== profile) throw new Error(`--${pots ? "" : "no-"}pots conflicts with --profile ${opts.profile}`);
+    opts.profile = profile;
+  }
+  if (opts.profile === "pots" && opts.role === "dev") throw new Error("Pots must never run on a development machine, so --pots can't be combined with --role dev");
   if (opts.role !== undefined && !["dev", "cli", "pots"].includes(opts.role)) throw new Error("--role must be dev, cli or pots");
   if (opts.budgetUsd === null) throw new Error("--budget-usd must be a number of dollars, 0 or more (0 means no cap)");
   return opts;
@@ -266,12 +286,65 @@ export function terminalIo(input = process.stdin, output = process.stdout) {
   };
 }
 
-const defaultRun = (cmd, args, { interactive = false } = {}) =>
-  spawnSync(cmd, args, {
+// On Windows, commands go through the shell so npm-style .cmd shims resolve; a
+// command line that must not be read by cmd.exe (a PowerShell pipe) passes shell: false.
+const defaultRun = (cmd, args, { interactive = false, shell = process.platform === "win32", env } = {}) =>
+  spawnSync(shell && /\s/.test(cmd) ? `"${cmd}"` : cmd, args, {
     stdio: interactive ? "inherit" : "ignore",
-    shell: process.platform === "win32",
-    windowsHide: true,
+    shell,
+    env,
+    windowsHide: !interactive,
   });
+
+/**
+ * The pi command: "pi" when it is on PATH, else the launcher Pi's installer puts
+ * in <agent dir>/bin (the installer doesn't change PATH for a running shell), else null.
+ */
+function defaultFindPi(runCmd, agentDir) {
+  if (runCmd("pi", ["--version"]).status === 0) return "pi";
+  const names = process.platform === "win32" ? ["pi.cmd", "pi.exe"] : ["pi"];
+  for (const dir of new Set([path.join(os.homedir(), ".pi", "agent", "bin"), path.join(agentDir, "bin")])) {
+    for (const name of names) {
+      const file = path.join(dir, name);
+      if (fs.existsSync(file) && runCmd(file, ["--version"]).status === 0) return file;
+    }
+  }
+  return null;
+}
+
+/**
+ * How to install Pi here: Pi's official installer (https://pi.dev), or npm when
+ * there is no curl. `has(cmd)` says whether a command runs. Null when neither works.
+ */
+export function piInstallCommand(platform, has) {
+  if (platform === "win32") {
+    return {
+      cmd: "powershell",
+      args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "irm https://pi.dev/install.ps1 | iex"],
+      shell: false,
+      label: "Pi's official installer (irm https://pi.dev/install.ps1 | iex)",
+      official: true,
+    };
+  }
+  if (has("curl")) {
+    return { cmd: "sh", args: ["-c", "curl -fsSL https://pi.dev/install.sh | sh"], label: "Pi's official installer (curl -fsSL https://pi.dev/install.sh | sh)", official: true };
+  }
+  if (has("npm")) {
+    // The harness supports Pi 1.x (packages/subq-harness/package.json peerDependencies), so npm stays on major 1.
+    const args = ["install", "-g", "--ignore-scripts", "@earendil-works/pi-coding-agent@1"];
+    return { cmd: "npm", args, label: `npm (npm ${args.join(" ")})`, official: false };
+  }
+  return null;
+}
+
+/** The Pots kit installer for this platform, with its confirmation flag. */
+export function potsKitCommand(platform, repo) {
+  if (platform === "win32") {
+    const script = path.join(repo, "pots", "install-pots.ps1");
+    return { cmd: "powershell", args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-YesThisIsAPotsMachine"], shell: false, label: "pots\\install-pots.ps1" };
+  }
+  return { cmd: "bash", args: [path.join(repo, "pots", "install-pots.sh"), "--yes-this-is-a-pots-machine"], label: "pots/install-pots.sh" };
+}
 
 /**
  * The whole setup. Every outside effect comes through `deps`, so a test can run
@@ -301,14 +374,18 @@ export async function setup(opts, deps = {}) {
   const settings = readJsonFile(settingsFile) ?? {};
   const previous = readJsonFile(stateFile) ?? {};
   const previousRole = readJsonFile(roleFile)?.role;
-  const hasPi = (deps.hasPi ?? (() => runCmd("pi", ["--version"]).status === 0))();
+  // deps.hasPi (true/false) is the simple test hook; deps.findPi returns a command or null.
+  const findPi = deps.findPi ?? (deps.hasPi ? () => (deps.hasPi() ? "pi" : null) : () => defaultFindPi(runCmd, agentDir));
+  const platform = deps.platform ?? process.platform;
+  const nodeMajor = Number((deps.nodeVersion ?? process.versions.node).split(".")[0]);
+  const commandRuns = (cmd) => runCmd(cmd, ["--version"]).status === 0;
+  let piCmd = findPi();
 
   say("SubQ harness setup");
   say(`Pi agent directory: ${agentDir}`);
-  if (!hasPi) say("Pi is not installed yet (https://pi.dev). Setup still saves your config; install Pi, then re-run setup.");
   say("");
 
-  // --- machine ---------------------------------------------------------------
+  // --- asking ------------------------------------------------------------------
   const askChoice = async (q, choices, def) => {
     for (;;) {
       const a = (await io.ask(`${q} [${def}]: `)).toLowerCase();
@@ -329,19 +406,48 @@ export async function setup(opts, deps = {}) {
     }
   };
 
-  let profile = opts.profile ?? (["cli", "pots"].includes(previous.profile) ? previous.profile : "cli");
-  if (interactive && opts.profile === undefined) {
-    say("What kind of machine is this?");
-    say("  1) cli   a desktop or laptop where you run Pi yourself");
-    say("  2) pots  a headless Pots bot machine (see docs/pots-runbook.md)");
-    profile = await askChoice("Profile", ["cli", "pots"], profile);
+  // --- Pi ----------------------------------------------------------------------
+  let piInstall = null;
+  if (!piCmd) {
+    const method = piInstallCommand(platform, commandRuns);
+    say("Pi isn't installed on this computer yet (https://pi.dev).");
+    if (!method) {
+      say("Setup can't install it here: that needs curl or npm. Setup still saves your config; install Pi, then re-run setup.");
+    } else {
+      let install = opts.installPi ?? false;
+      if (interactive && opts.installPi === undefined) {
+        install = await askYesNo(`Install Pi now with ${method.label}? It runs at the end, after your answers are saved`, true);
+      }
+      if (install) piInstall = method;
+      else say("Setup still saves your config; install Pi, then re-run setup.");
+    }
+    say("");
   }
 
-  const plainRole = profile === "pots" ? "pots" : "cli";
-  let role = opts.role ?? (previousRole === "dev" ? "dev" : plainRole);
-  if (interactive && opts.role === undefined) {
-    const dev = await askYesNo("Will you change the harness code itself on this machine? (turns on this repo's git hooks)", role === "dev");
-    role = dev ? "dev" : plainRole;
+  // --- machine -------------------------------------------------------------------
+  // A machine marked dev must never get Pots (it has full control of the computer);
+  // pots/install-pots.* refuse such a machine too. An explicit --role reclassifies it.
+  const markedDev = previousRole === "dev" && opts.role === undefined;
+  const devRefusal = "This machine is marked as a development machine (state/machine-role.json), and Pots must never run where you develop. Use a separate machine for Pots (docs/pots-runbook.md).";
+  let profile = opts.profile ?? (["cli", "pots"].includes(previous.profile) ? previous.profile : "cli");
+  if (opts.profile === "pots" && markedDev) throw new Error(devRefusal);
+  if (profile === "pots" && markedDev) profile = "cli";
+  if (interactive && opts.profile === undefined) {
+    say("Pots is an always-on bot (Slack or terminal) with full control of this computer and no");
+    say("approval step. Turn it on only for a dedicated machine (docs/pots-runbook.md).");
+    const on = await askYesNo("Turn Pots on for this machine?", profile === "pots");
+    if (on && markedDev) say(`  ${devRefusal} Pots stays off.`);
+    profile = on && !markedDev ? "pots" : "cli";
+  }
+
+  let role;
+  if (profile === "pots") role = opts.role ?? "pots";
+  else {
+    role = opts.role ?? (previousRole === "dev" ? "dev" : "cli");
+    if (interactive && opts.role === undefined) {
+      const dev = await askYesNo("Will you change the harness code itself on this machine? (turns on this repo's git hooks)", role === "dev");
+      role = dev ? "dev" : "cli";
+    }
   }
 
   const groups = [...Object.keys(fragment.packagesExtras ?? {}), ...Object.keys(fragment.skillsExtras ?? {})];
@@ -456,6 +562,23 @@ export async function setup(opts, deps = {}) {
   if (savedNames.length) changes.push(`save the ${savedNames.join(", ")} key${savedNames.length > 1 ? "s" : ""} in auth.json`);
   const state = { profile, extras };
   if (stable(previous) !== stable(state)) changes.push("remember these answers in state/setup.json");
+  if (piInstall) changes.push(`install Pi with ${piInstall.label}`);
+  const todo = [];
+  let potsKit = null;
+  if (profile === "pots" && !commandRuns("pots")) {
+    const kit = potsKitCommand(platform, repo);
+    if (nodeMajor >= 24) {
+      potsKit = kit;
+      changes.push(`install Pots (pi-durable-bot) with ${kit.label}`);
+    } else {
+      say("");
+      say(`Pots needs Node.js 24 or newer; this is ${nodeMajor}. Setup saves the Pots config but doesn't install Pots yet.`);
+      todo.push(`Install Node.js 24+, then run ${kit.label} ${kit.args.at(-1)}`);
+    }
+  }
+  if (profile !== "pots" && previous.profile === "pots" && commandRuns("pots")) {
+    todo.push("Pots is still installed. To remove it: pots service uninstall, then npm uninstall -g pi-durable-bot (docs/pots-runbook.md)");
+  }
 
   say("");
   if (!changes.length) say("Everything is already set up; nothing to change.");
@@ -495,23 +618,48 @@ export async function setup(opts, deps = {}) {
   if (stable(previous) !== stable(state)) writeAtomic(stateFile, stable(state));
   if (role === "dev") runCmd("git", ["-C", repo, "config", "core.hooksPath", ".githooks"]);
 
-  if (hasPi) {
-    say("Starting Pi once so it installs any newly configured packages...");
-    runCmd("pi", ["--list-models"]);
+  // Pi and the Pots kit find the agent directory through PI_CODING_AGENT_DIR.
+  const piEnv = { ...env, PI_CODING_AGENT_DIR: agentDir };
+  // Installers and the sign-in talk to the terminal themselves, so setup stops reading it first.
+  if (piInstall || potsKit || anthropicLogin) io.close?.();
+
+  if (piInstall) {
+    say("");
+    say(`Installing Pi with ${piInstall.label}...`);
+    if (piInstall.official) say("If the installer offers to start Pi, answer n; setup carries on either way.");
+    const run = runCmd(piInstall.cmd, piInstall.args, { interactive: true, shell: piInstall.shell });
+    piCmd = findPi();
+    if (piCmd) say("Pi is installed.");
+    else say(`Pi's install ${run.status === 0 ? "finished, but pi can't be found yet" : "did not finish"}.`);
+    if (piCmd && piCmd !== "pi") todo.push(`Open a new terminal so the pi command is on your PATH (for now: ${piCmd})`);
   }
-  if (anthropicLogin && hasPi && !deps.skipLogin) {
+  if (piCmd) {
+    say("Starting Pi once so it installs any newly configured packages...");
+    runCmd(piCmd, ["--list-models"], { env: piEnv });
+  }
+  if (potsKit) {
+    say("");
+    say(`Installing Pots with ${potsKit.label}...`);
+    const run = runCmd(potsKit.cmd, potsKit.args, { interactive: true, shell: potsKit.shell, env: piEnv });
+    if (run.status === 0) todo.push("Finish Pots with the steps the Pots installer printed above (pots login, pots init, Slack sign-in); see docs/pots-runbook.md");
+    else {
+      say("The Pots installer stopped; its message above says why.");
+      todo.push(`Install Pots once that is fixed: ${potsKit.label} ${potsKit.args.at(-1)}`);
+    }
+  } else if (profile === "pots" && !todo.some((t) => t.includes("Node.js 24"))) {
+    say("Pots is already installed; to update it, run the Pots kit installer again (docs/pots-runbook.md).");
+  }
+  if (anthropicLogin && piCmd && !deps.skipLogin) {
     say("Opening the Claude sign-in (pi login anthropic)...");
-    io.close?.();
-    const login = runCmd("pi", ["login", "anthropic"], { interactive: true });
+    const login = runCmd(piCmd, ["login", "anthropic"], { interactive: true, env: piEnv });
     if (login.status !== 0) say("The sign-in did not finish; run `pi login anthropic` later.");
     else anthropicLogin = false;
   }
 
   say("");
   say(result.written || changes.length ? "Setup is done." : "Setup is done; nothing needed changing.");
-  const todo = [];
   if (anthropicLogin) todo.push("Sign in to Claude: pi login anthropic");
-  if (!hasPi) todo.push("Install Pi from https://pi.dev, then re-run this setup");
+  if (!piCmd) todo.push("Install Pi: re-run this setup and let it install Pi, or follow https://pi.dev, then re-run this setup");
   todo.push("Optional: set GITHUB_MCP_TOKEN and enable the github server in ~/.pi/agent/mcp.json");
   todo.push("Optional MCP sign-ins: /mcp-auth notion inside Pi");
   say("Still to do (only you can):");
@@ -520,9 +668,12 @@ export async function setup(opts, deps = {}) {
 }
 
 const USAGE = `Usage: node install/setup.mjs [options]
-Asks for what the SubQ harness needs (machine profile, spend cap, API keys),
+Asks for what the SubQ harness needs (Pi, Pots on or off, spend cap, API keys),
 saves the keys in Pi's auth.json and installs the config. Safe to re-run.
-  --profile cli|pots     machine profile (default: last answer, else cli)
+  --install-pi           install Pi if it is missing (Pi's official installer)
+  --no-install-pi        don't install Pi, and don't ask
+  --pots, --no-pots      turn Pots on (this is a dedicated Pots machine) or off
+  --profile cli|pots     same as --no-pots / --pots (default: last answer, else cli)
   --role dev|cli|pots    machine role (dev also turns on this repo's git hooks)
   --extras a,b           optional package groups to add
   --budget-usd <n>       spend cap in dollars (0 = no cap)
