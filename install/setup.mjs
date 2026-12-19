@@ -178,7 +178,8 @@ const readJsonFile = (file) => {
     return undefined;
   }
   try {
-    const value = JSON.parse(text);
+    // A byte-order mark (some Windows editors and PowerShell 5.1 add one) is not part of the JSON.
+    const value = JSON.parse(text.replace(/^\uFEFF/, ""));
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("not a JSON object");
     return value;
   } catch (error) {
@@ -202,7 +203,7 @@ export function verifyRequest(providerId, key, modelsTemplate) {
     return { url: "https://api.anthropic.com/v1/models", headers: { "x-api-key": key, "anthropic-version": "2023-06-01" } };
   }
   const base = modelsTemplate?.providers?.[providerId]?.baseUrl;
-  if (typeof base !== "string" || !/^https:\/\//.test(base)) return null;
+  if (typeof base !== "string" || !base.startsWith("https://")) return null;
   return { url: `${base.replace(/\/+$/, "")}/models`, headers: { Authorization: `Bearer ${key}` } };
 }
 
@@ -292,8 +293,40 @@ export function terminalIo(input = process.stdin, output = process.stdout) {
         output.write("\n");
       }
     },
+    // False when stdin is not a terminal (Git Bash on Windows): readline cannot hide what the terminal itself echoes.
+    hidesTyping: terminal,
     close: () => rl.close(),
   };
+}
+
+/**
+ * `text` as lines of at most `width` characters, broken at spaces (terminals break lines at the
+ * window edge, mid-word). `first` starts the first line and `rest` every later one. A paragraph
+ * (split at "\n") that starts with a space is a command and stays whole.
+ */
+export function wrapText(text, { width = 78, first = "", rest = "" } = {}) {
+  const lines = [];
+  let lead = first;
+  for (const paragraph of String(text).split("\n")) {
+    if (/^\s/.test(paragraph)) {
+      lines.push(paragraph.trimEnd());
+      continue;
+    }
+    let line = lead;
+    let words = 0;
+    for (const word of paragraph.split(/\s+/).filter(Boolean)) {
+      if (words && line.length + 1 + word.length > width) {
+        lines.push(line);
+        line = rest + word;
+      } else {
+        line += (words ? " " : "") + word;
+      }
+      words += 1;
+    }
+    if (words) lines.push(line);
+    lead = rest;
+  }
+  return lines;
 }
 
 // On Windows, commands go through the shell so npm-style .cmd shims resolve; a
@@ -322,8 +355,10 @@ function defaultFindPi(runCmd, agentDir) {
   return null;
 }
 
-const PI_DOWNLOAD_HINT = "Check that this computer can reach https://pi.dev (internet connection, proxy or firewall), or install Pi yourself by following https://pi.dev.";
-const PI_NPM_HINT = "If npm said EACCES (permission denied), its global folder isn't writable by your account: install Node.js with nvm or fnm in your home folder, or run `npm config set prefix ~/.npm-global` and add ~/.npm-global/bin to your PATH. Or install Pi by following https://pi.dev.";
+const PI_NPM_ARGS = ["install", "-g", "--ignore-scripts", "@earendil-works/pi-coding-agent@1"];
+const PI_NPM_COMMAND = `npm ${PI_NPM_ARGS.join(" ")}`;
+const PI_DOWNLOAD_HINT = "Check that this computer can reach https://pi.dev (internet connection, proxy or firewall). More ways to install Pi: https://pi.dev";
+const PI_NPM_HINT = "If npm said EACCES (permission denied), its global folder isn't writable by your account: install Node.js with nvm or fnm in your home folder, or run `npm config set prefix ~/.npm-global` and add ~/.npm-global/bin to your PATH. More ways to install Pi: https://pi.dev";
 
 /**
  * How to install Pi here: Pi's official installer (https://pi.dev), or npm when
@@ -343,14 +378,21 @@ export function piInstallCommand(platform, has) {
   }
   if (has("curl")) {
     // Download, then run: in `curl ... | sh` the exit status is sh's, and sh runs an empty script without a
-    // complaint, so an offline, blocked or failing pi.dev used to look like a finished install.
-    const script = 'tmp=$(mktemp "${TMPDIR:-/tmp}/pi-install.XXXXXX") || exit 1; trap \'rm -f "$tmp"\' EXIT; curl -fsSL https://pi.dev/install.sh -o "$tmp" || exit $?; sh "$tmp"';
+    // complaint, so an offline, blocked or failing pi.dev used to look like a finished install. The temporary
+    // file goes away however the script ends, signals included (dash skips the EXIT trap when it is killed).
+    const script = [
+      'tmp=$(mktemp "${TMPDIR:-/tmp}/pi-install.XXXXXX") || exit 1',
+      "trap 'rm -f \"$tmp\"' EXIT",
+      "trap 'exit 1' HUP INT TERM",
+      'curl -fsSL https://pi.dev/install.sh -o "$tmp" || exit $?',
+      '[ -s "$tmp" ] || { echo "pi.dev sent an empty installer." >&2; exit 1; }',
+      'sh "$tmp"',
+    ].join("; ");
     return { cmd: "sh", args: ["-c", script], label: "Pi's official installer (curl -fsSL https://pi.dev/install.sh | sh)", official: true, failHint: PI_DOWNLOAD_HINT };
   }
   if (has("npm")) {
     // The harness supports Pi 1.x (packages/subq-harness/package.json peerDependencies), so npm stays on major 1.
-    const args = ["install", "-g", "--ignore-scripts", "@earendil-works/pi-coding-agent@1"];
-    return { cmd: "npm", args, label: `npm (npm ${args.join(" ")})`, official: false, failHint: PI_NPM_HINT };
+    return { cmd: "npm", args: PI_NPM_ARGS, label: `npm (${PI_NPM_COMMAND})`, official: false, failHint: PI_NPM_HINT };
   }
   return null;
 }
@@ -375,6 +417,10 @@ export async function setup(opts, deps = {}) {
   const fetchImpl = deps.fetchImpl ?? globalThis.fetch;
   const repo = deps.repo ?? REPO;
   const say = io.say;
+  // Long messages are broken at spaces: a terminal breaks a long line at the window edge, mid-word.
+  const sayWrapped = (text, first = "", rest = "") => {
+    for (const line of wrapText(text, { first, rest })) say(line);
+  };
   const interactive = !opts.nonInteractive;
 
   const agentDir = path.resolve(opts.agentDir ?? env.PI_CODING_AGENT_DIR ?? path.join(os.homedir(), ".pi", "agent"));
@@ -430,14 +476,19 @@ export async function setup(opts, deps = {}) {
 
   // --- Pi ----------------------------------------------------------------------
   let piInstall = null;
+  // Things the person asked setup to do that did not happen: they change the closing line and the exit status.
+  const problems = [];
   // What to tell the person about Pi at the end, when it is still missing.
-  let piTodo = `Install Pi: run setup again and say yes when it offers to install Pi, or follow https://pi.dev and then run setup again (${rerun})`;
+  let piTodo = interactive
+    ? `Install Pi: run setup again and say yes when it offers to (${rerun}), or follow https://pi.dev and then run setup again`
+    : `Install Pi: run ${rerun} --install-pi, or follow https://pi.dev and then run setup again`;
   if (!piCmd) {
     const method = piInstallCommand(platform, commandRuns);
     say("Pi isn't installed on this computer yet (https://pi.dev).");
     if (!method) {
-      say("Setup can't install it here: that needs curl or npm. Setup still saves your config; install Pi, then re-run setup.");
+      sayWrapped("Setup can't install it here: that needs curl or npm. Setup still saves your config; install Pi, then re-run setup.");
       piTodo = `Install Pi by following https://pi.dev (setup needs curl or npm to do it for you), then run setup again (${rerun})`;
+      if (opts.installPi) problems.push("Pi is not installed: setup needs curl or npm to install it");
     } else {
       let install = opts.installPi ?? false;
       if (interactive && opts.installPi === undefined) {
@@ -464,9 +515,9 @@ export async function setup(opts, deps = {}) {
   if (opts.profile === "pots" && isRoot) throw new Error(rootRefusal);
   if (profile === "pots" && markedDev) profile = "cli";
   const askPots = interactive && opts.profile === undefined;
-  if (isRoot && (profile === "pots" || askPots)) {
-    say(`Pots stays off. ${rootRefusal}`);
-    profile = "cli";
+  if (askPots && isRoot) {
+    // An earlier "Pots on" stays as it is; setup only does not offer the question here.
+    sayWrapped("Setup isn't asking about Pots: it can't be turned on from the root account (its installer refuses root). To use Pots, sign in as a standard (non-admin) user and run setup again.");
   } else if (askPots) {
     say("Pots is an always-on bot (Slack or terminal) with full control of this computer and no");
     say("approval step. Turn it on only for a dedicated machine (docs/pots-runbook.md).");
@@ -551,7 +602,12 @@ export async function setup(opts, deps = {}) {
 
   if (interactive) {
     say("");
-    say(`API keys are saved in ${authFile}, which only you can read. Typing is hidden.`);
+    if (io.hidesTyping === false) {
+      say(`API keys are saved in ${authFile}, which only you can read.`);
+      sayWrapped("Typing is hidden only in a real terminal, and this one may not be (Git Bash on Windows is not). If you can see a key as you type it, press Ctrl-C and run setup from PowerShell or Windows Terminal, or set SUBQ_API_KEY in the environment instead.");
+    } else {
+      say(`API keys are saved in ${authFile}, which only you can read. Typing is hidden.`);
+    }
   }
   for (const provider of interactive ? KEY_PROVIDERS : []) {
     const source = keySource(provider, { env, auth });
@@ -599,19 +655,23 @@ export async function setup(opts, deps = {}) {
   if (stable(previous) !== stable(state)) changes.push("remember these answers in state/setup.json");
   if (piInstall) changes.push(`install Pi with ${piInstall.label}`);
   const todo = [];
-  // Things the person asked setup to do that did not happen: they change the closing line and the exit status.
-  const problems = [];
   let potsKit = null;
-  let potsNeedsNode = false;
+  let potsBlocked = false; // the configuration says Pots, but this run cannot install it
   if (profile === "pots" && !commandRuns("pots")) {
     const kit = potsKitCommand(platform, repo);
-    if (nodeMajor >= 24) {
+    if (isRoot) {
+      potsBlocked = true;
+      say("");
+      sayWrapped("Pots can't be installed from the root account (its installer refuses it). Setup keeps the Pots configuration and doesn't install Pots.");
+      todo.push(`Sign in as a standard (non-admin) user and run setup again to install Pots: ${rerun}`);
+      problems.push("Pots is not installed: its installer refuses the root account");
+    } else if (nodeMajor >= 24) {
       potsKit = kit;
       changes.push(`install Pots (pi-durable-bot) with ${kit.label}`);
     } else {
-      potsNeedsNode = true;
+      potsBlocked = true;
       say("");
-      say(`Pots needs Node.js 24 or newer; this is ${nodeMajor}. Setup saves the Pots config but doesn't install Pots yet.`);
+      sayWrapped(`Pots needs Node.js 24 or newer; this is ${nodeMajor}. Setup saves the Pots config but doesn't install Pots yet.`);
       todo.push(`Install Node.js 24 or newer (https://nodejs.org), then run setup again to install Pots: ${rerun}`);
       problems.push(`Pots is not installed: it needs Node.js 24 or newer (this is ${nodeMajor})`);
     }
@@ -656,7 +716,15 @@ export async function setup(opts, deps = {}) {
   }
 
   if (stable(previous) !== stable(state)) writeAtomic(stateFile, stable(state));
-  if (role === "dev") runCmd("git", ["-C", repo, "config", "core.hooksPath", ".githooks"]);
+  if (role === "dev") {
+    // shell: false. git is a real program, and on Windows a clone path with a space must reach it as one argument.
+    const hooks = runCmd("git", ["-C", repo, "config", "core.hooksPath", ".githooks"], { shell: false });
+    if (hooks.status !== 0) {
+      say("Couldn't turn on this repo's git hooks (is this folder a git clone, and is git installed?).");
+      todo.push("Turn on the git hooks yourself, from the clone: git config core.hooksPath .githooks");
+      problems.push("The git hooks are not on");
+    }
+  }
 
   // Pi and the Pots kit find the agent directory through PI_CODING_AGENT_DIR.
   const piEnv = { ...env, PI_CODING_AGENT_DIR: agentDir };
@@ -666,7 +734,8 @@ export async function setup(opts, deps = {}) {
   if (piInstall) {
     say("");
     say(`Installing Pi with ${piInstall.label}...`);
-    if (piInstall.official) say("If the installer offers to start Pi, answer n; setup carries on either way.");
+    // Pi's own installer asks questions of its own (confirm the install, add a PATH line, start Pi).
+    if (piInstall.official) sayWrapped("The installer may ask a few questions of its own: press Enter to accept its defaults, but answer n if it offers to start Pi when it finishes (setup carries on either way).");
     const run = runCmd(piInstall.cmd, piInstall.args, { interactive: true, shell: piInstall.shell });
     piCmd = findPi();
     if (piCmd) say("Pi is installed.");
@@ -675,11 +744,13 @@ export async function setup(opts, deps = {}) {
       piTodo = `Open a new terminal and run: pi --version. If it isn't found, follow https://pi.dev and then run setup again (${rerun})`;
     } else {
       say("Pi's install did not finish.");
-      say(piInstall.failHint);
+      sayWrapped(piInstall.failHint);
+      // The official installer needs pi.dev; npm may still reach its own registry.
+      if (piInstall.official && commandRuns("npm")) sayWrapped(`You can also install Pi with npm:\n  ${PI_NPM_COMMAND}`);
       piTodo = `Install Pi (see the hint above), then run setup again: ${rerun}`;
       problems.push("Pi is not installed: its installer did not finish");
     }
-    if (piCmd && piCmd !== "pi") todo.push(`Open a new terminal so the pi command is on your PATH (for now: ${piCmd})`);
+    if (piCmd && piCmd !== "pi") todo.push(`Open a new terminal so the pi command is on your PATH (for now: ${/\s/.test(piCmd) ? `"${piCmd}"` : piCmd})`);
   }
   if (piCmd) {
     say("Starting Pi once so it installs your configured packages (the first time this can take a minute or two)...");
@@ -695,7 +766,7 @@ export async function setup(opts, deps = {}) {
       todo.push(`Fix what the Pots installer reported above, then run setup again to install Pots: ${rerun}`);
       problems.push("Pots is not installed: its installer did not finish");
     }
-  } else if (profile === "pots" && !potsNeedsNode) {
+  } else if (profile === "pots" && !potsBlocked) {
     say("Pots is already installed; to update it, run the Pots kit installer again (docs/pots-runbook.md).");
   }
   if (anthropicLogin && piCmd && !deps.skipLogin) {
@@ -706,16 +777,21 @@ export async function setup(opts, deps = {}) {
   }
 
   say("");
-  if (problems.length) say('Setup saved your configuration, but not everything finished (see "Still to do").');
+  if (problems.length) say("Setup saved your configuration, but not everything finished.");
   else say(result.written || changes.length ? "Setup is done." : "Setup is done; nothing needed changing.");
-  if (piCmd) say(`${piCmd === "pi" ? "Start" : "In a new terminal, start"} Pi in any project folder:  cd <your project> && pi`);
+  // No "cd ... && pi": Windows PowerShell 5.1 has no &&.
+  if (piCmd) {
+    say(`To start Pi, open ${piCmd === "pi" ? "a" : "a new"} terminal in your project folder and run:  pi`);
+    // Pi loads the harness by this clone's absolute path; a moved clone silently drops the router.
+    sayWrapped(`Pi loads the harness from ${repo}, so keep that folder where it is.`);
+  }
   // Pi comes first: the Claude sign-in and the rest need it.
   if (anthropicLogin) todo.unshift("Sign in to Claude: pi login anthropic");
   if (!piCmd) todo.unshift(piTodo);
   todo.push("Optional: set GITHUB_MCP_TOKEN and enable the github server in ~/.pi/agent/mcp.json");
   todo.push("Optional MCP sign-ins: /mcp-auth notion inside Pi");
   say("Still to do (only you can):");
-  for (const t of todo) say(`  - ${t}`);
+  for (const t of todo) sayWrapped(t, "  - ", "    ");
   return { agentDir, changes, written: true, problems };
 }
 
