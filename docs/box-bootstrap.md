@@ -1,9 +1,11 @@
 # Box bootstrap: optional tools and opt-in extras
 
 Operator tools for the Linux boxes in the fleet and a Windows 10 desktop.
-**Nothing here is installed by `install/install.sh` or `install.ps1`.** Each line
-is pinned; run it by hand on the machine that needs it. Windows-only tools are in
-[desktop-setup.md](desktop-setup.md) section 5.
+**Nothing here is installed by default.** The opt-in groups in section 1 are added
+only when you ask for them (`install/install.sh --extras`, `install.ps1 -Extras`,
+or the optional-groups question in `node install/setup.mjs`); every other line is
+run by hand on the machine that needs it. Each line is pinned. Windows-only tools
+are in [desktop-setup.md](desktop-setup.md) section 5.
 
 Versions checked on 2026-12-11 against npm, PyPI, crates.io, winget-pkgs and
 the GitHub release APIs. Lines marked **unverified** were not checked against
@@ -55,6 +57,8 @@ and a second run changes nothing. The group is in `skillsExtras`, not
 | `compound-engineering` | `git:github.com/EveryInc/compound-engineering-plugin@compound-engineering-v3.40.0` | Plan/work/review/compound workflow (39 skills + extension) | Overlaps vendored superpowers skills; adds context |
 | `pstack` | `git:github.com/michael-denyer/pstack-claude@v0.9.185`, filter `extensions: []`, `prompts: []`, `themes: []` | Skills only (poteto-mode, create-formal-verification-skill, ...) | Its extension is filtered out: it adds subagent and `/loop` tools that clash with pi-subagents and fleet-loop |
 | `plannotator` | `npm:@plannotator/pi-extension@0.29.29` | Desktop UI: annotate and approve plans in a browser (`/plannotator-plan-mode`) | Desktop only; opens a browser UI; share links leave the machine |
+| `pi-lens` | `npm:pi-lens@4.6.1` | Real-time code feedback: LSP, linters, formatters, type checking, structural analysis | MIT; npm `engines` Node >= 22.19; **unverified** (purpose, licence and engines are from npm, read 2026-12-19; not tried on a box) |
+| `github-tools` | `npm:@gotgenes/pi-github-tools@6.1.1` | Deterministic GitHub CI, release and issue tools | MIT; npm `engines` Node >= 22; **unverified** (from npm, read 2026-12-19; not tried on a box). It gives the agent GitHub tools, so read what they can write before turning it on |
 
 ## 2. Node: nvm (pin Node 24 when below 22.19)
 
