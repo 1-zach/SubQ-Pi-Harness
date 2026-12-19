@@ -4,8 +4,10 @@ Operator tools for the Linux boxes in the fleet and a Windows 10 desktop.
 **Nothing here is installed by default.** The opt-in groups in section 1 are added
 only when you ask for them (`install/install.sh --extras`, `install.ps1 -Extras`,
 or the optional-groups question in `node install/setup.mjs`); every other line is
-run by hand on the machine that needs it. Each line is pinned. Windows-only tools
-are in [desktop-setup.md](desktop-setup.md) section 5.
+run by hand on the machine that needs it. Each line is pinned, except the apt
+packages (fzf, aria2, bubblewrap, socat, ripgrep), which are the distro's version,
+and `nvm install 24`, which pins only the major. Windows-only tools are in
+[desktop-setup.md](desktop-setup.md) section 5.
 
 Versions checked on 2026-12-11 against npm, PyPI, crates.io, winget-pkgs and
 the GitHub release APIs. Lines marked **unverified** were not checked against

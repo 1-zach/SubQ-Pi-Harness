@@ -113,7 +113,7 @@ the full `-Extras` table are in [box-bootstrap.md](box-bootstrap.md).
 - **Harness extras.** `install\install.ps1 -Extras plannotator` adds the
   Plannotator plan-review UI (`npm:@plannotator/pi-extension@0.29.29`). Other
   groups: `context-mode` (needs Node 24.15+), `ponytail`, `compound-engineering`,
-  `pstack`. A later run without `-Extras` keeps them.
+  `pstack`, `pi-lens`, `github-tools`. A later run without `-Extras` keeps them.
 - **WSL** lets srt/bwrap sandboxed workers run on Windows 10 the way they do on
   the Linux boxes (this PC is build 19045; `wsl --install` needs 19041+):
 
