@@ -8,7 +8,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkKey, isInside, keyProblem, keySource, KEY_PROVIDERS, nodeProblem, parseArgs, parseBudget, piInstallCommand, potsKitCommand, setup as runSetup, SetupCancelled, verifyRequest, wrapText } from "../setup.mjs";
+import { checkKey, isInside, keyProblem, keySource, KEY_PROVIDERS, nodeProblem, parseArgs, parseBudget, piInstallCommand, potsKitCommand, profilePutsOnPath, setup as runSetup, SetupCancelled, verifyRequest, wrapText } from "../setup.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SETUP = path.resolve(here, "..", "setup.mjs");
@@ -17,7 +17,8 @@ const INFRA_KEY = "test-infra-key-0002";
 
 // Setup keeps Pots away from the root account, so a test that ran as root (a CI container, a fresh VM) would
 // skip the Pots question and shift every scripted answer. Every run here is a standard user unless a test says otherwise.
-const setup = (opts, deps = {}) => runSetup(opts, { isRoot: false, ...deps });
+// Whether a new terminal finds pi depends on the shell profiles of whoever runs the tests, so it is settled here too.
+const setup = (opts, deps = {}) => runSetup(opts, { isRoot: false, onShellPath: () => true, ...deps });
 
 function tempAgentDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "setup-agent-"));
@@ -466,6 +467,72 @@ test("a pi that is on the PATH right after its install needs no new terminal", a
   assert.deepEqual(result.problems, []);
 });
 
+test("a pi that no shell profile puts on the PATH is not promised to work in a new terminal", async (t) => {
+  const agentDir = tempAgentDir(t);
+  const launcher = path.join(agentDir, "bin", "pi");
+  let installed = false;
+  const r = recorder((cmd) => {
+    if (cmd === "sh") installed = true; // Pi's installer ran unattended (or the answer to its PATH question was n)
+    return 0;
+  });
+  const s = scriptedIo(["", ...FIRST_RUN]);
+  const result = await setup({ agentDir, verify: false }, { io: s.io, env: {}, platform: "linux", run: r.run, findPi: () => (installed ? launcher : null), onShellPath: () => false });
+  const out = s.output();
+  assert.doesNotMatch(out, /Open a new terminal so the pi command is on your PATH/, "a new terminal would not find it either");
+  assert.ok(linesOf(out).includes(`    export PATH="${path.dirname(launcher)}:$PATH"`), "the line to add is on a line of its own, ready to copy");
+  assert.match(flat(out), /Put Pi on your PATH, so that pi works in a new terminal: add this line to your shell profile/);
+  assert.ok(linesOf(out).some((l) => l === `To start Pi, open a terminal in your project folder and run:  ${launcher}`), "until then the full path is the way to start it");
+  assert.doesNotMatch(out, /To start Pi, open a new terminal/);
+  assert.deepEqual(result.problems, [], "Pi is installed; only the PATH is left to the person");
+});
+
+test("a pi that a shell profile puts on the PATH is found by a new terminal", async (t) => {
+  const agentDir = tempAgentDir(t);
+  const launcher = path.join(agentDir, "bin", "pi");
+  let installed = false;
+  const r = recorder((cmd) => {
+    if (cmd === "sh") installed = true;
+    return 0;
+  });
+  const s = scriptedIo(["", ...FIRST_RUN]);
+  const asked = [];
+  await setup({ agentDir, verify: false }, { io: s.io, env: {}, platform: "linux", run: r.run, findPi: () => (installed ? launcher : null), onShellPath: (dir) => (asked.push(dir), true) });
+  assert.match(s.output(), /Open a new terminal so the pi command is on your PATH/);
+  assert.match(s.output(), /To start Pi, open a new terminal in your project folder and run:\s+pi\n/);
+  assert.doesNotMatch(s.output(), /Put Pi on your PATH/);
+  assert.deepEqual(asked, [path.dirname(launcher)], "it asks about the folder the launcher is in");
+});
+
+test("on Windows Pi's installer is trusted with the PATH: no shell profile is read", async (t) => {
+  const agentDir = tempAgentDir(t);
+  const launcher = path.join(agentDir, "bin", "pi.cmd");
+  let installed = false;
+  const r = recorder((cmd) => {
+    if (cmd === "powershell") installed = true;
+    return 0;
+  });
+  const s = scriptedIo(["", ...FIRST_RUN]);
+  // runSetup, not the wrapper: the wrapper settles onShellPath for the other tests, and this one is about its default
+  await runSetup({ agentDir, verify: false }, { io: s.io, env: {}, platform: "win32", isRoot: false, run: r.run, findPi: () => (installed ? launcher : null) });
+  assert.match(s.output(), /Open a new terminal so the pi command is on your PATH/);
+  assert.doesNotMatch(s.output(), /Put Pi on your PATH/, "a Windows machine has no ~/.bashrc to look in");
+});
+
+test("profilePutsOnPath reads the shell start-up files for the folder pi lives in", (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "setup-home-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const dir = path.join(home, ".pi", "agent", "bin");
+  assert.equal(profilePutsOnPath(dir, home), false, "no profile files at all");
+  fs.writeFileSync(path.join(home, ".bashrc"), "alias ll='ls -l'\n");
+  assert.equal(profilePutsOnPath(dir, home), false, "a profile that says nothing about pi");
+  fs.writeFileSync(path.join(home, ".zshrc"), `# Pi\nexport PATH="${dir}:$PATH"\n`);
+  assert.equal(profilePutsOnPath(dir, home), true, "the line Pi's installer adds, in .zshrc");
+  fs.rmSync(path.join(home, ".zshrc"));
+  fs.mkdirSync(path.join(home, ".config", "fish"), { recursive: true });
+  fs.writeFileSync(path.join(home, ".config", "fish", "config.fish"), "fish_add_path ~/.pi/agent/bin\n");
+  assert.equal(profilePutsOnPath(path.join(home, "elsewhere"), home), true, "the usual folder, spelled with ~, in fish's file");
+});
+
 test("an installer that finishes but whose pi cannot be found yet asks for a new terminal and is not an error", async (t) => {
   const agentDir = tempAgentDir(t);
   const s = scriptedIo(["", ...FIRST_RUN]);
@@ -582,6 +649,28 @@ test("Pots is kept off the root account: no question, no install, an explicit re
   assert.equal(JSON.parse(fs.readFileSync(path.join(saved, "state", "setup.json"), "utf8")).profile, "pots");
   assert.equal(JSON.parse(fs.readFileSync(path.join(saved, "state", "machine-role.json"), "utf8")).role, "pots");
   assert.doesNotMatch(quiet.output(), /Pots is still installed|already installed/);
+});
+
+test("a Pots request that has to be refused is refused before the first question, not after the Pi question", async (t) => {
+  // root, --pots, Pi missing (so the Pi question would come first), a person at the keyboard
+  const root = scriptedIo([]);
+  await assert.rejects(
+    setup({ agentDir: tempAgentDir(t), profile: "pots", verify: false }, { io: root.io, env: {}, run: recorder().run, findPi: () => null, isRoot: true }),
+    /root account/,
+  );
+  assert.deepEqual(root.prompts, [], "nothing is asked for a run that cannot happen");
+
+  // the same for a machine marked dev
+  const marked = tempAgentDir(t);
+  fs.mkdirSync(path.join(marked, "state"));
+  fs.writeFileSync(path.join(marked, "state", "machine-role.json"), JSON.stringify({ role: "dev" }));
+  const dev = scriptedIo([]);
+  await assert.rejects(
+    setup({ agentDir: marked, profile: "pots", verify: false }, { io: dev.io, env: {}, run: recorder().run, findPi: () => null }),
+    /marked as a development machine/,
+  );
+  assert.deepEqual(dev.prompts, []);
+  assert.deepEqual(fs.readdirSync(marked), ["state"], "and nothing is written");
 });
 
 test("a Pots installer that stops is reported, with the command that runs setup again", async (t) => {

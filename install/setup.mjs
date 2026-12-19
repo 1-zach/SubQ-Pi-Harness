@@ -355,6 +355,25 @@ function defaultFindPi(runCmd, agentDir) {
   return null;
 }
 
+/**
+ * Whether a shell start-up file in `home` already puts `dir` on the PATH. Pi's installer offers to add that line
+ * ("Add ... to your PATH in ~/.bashrc now?"); run without a terminal, or after an answer of n, it does not,
+ * and then no new terminal finds pi either.
+ */
+export function profilePutsOnPath(dir, home = os.homedir()) {
+  const files = [".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc", ".zprofile", ".zshenv", path.join(".config", "fish", "config.fish")];
+  for (const file of files) {
+    let text;
+    try {
+      text = fs.readFileSync(path.join(home, file), "utf8");
+    } catch {
+      continue; // no such file
+    }
+    if (text.includes(dir) || text.includes(".pi/agent/bin")) return true;
+  }
+  return false;
+}
+
 const PI_NPM_ARGS = ["install", "-g", "--ignore-scripts", "@earendil-works/pi-coding-agent@1"];
 const PI_NPM_COMMAND = `npm ${PI_NPM_ARGS.join(" ")}`;
 const PI_DOWNLOAD_HINT = "Check that this computer can reach https://pi.dev (internet connection, proxy or firewall). More ways to install Pi: https://pi.dev";
@@ -448,7 +467,20 @@ export async function setup(opts, deps = {}) {
   const nodeMajor = Number((deps.nodeVersion ?? process.versions.node).split(".")[0]);
   // Windows has no getuid; the Pots installer there checks for an elevated shell itself.
   const isRoot = deps.isRoot ?? (typeof process.getuid === "function" && process.getuid() === 0);
+  // An explicit request for Pots that can only be refused is refused before the first question, not after
+  // the person has answered "install Pi?" for a run that was never going to happen.
+  // A machine marked dev must never get Pots (it has full control of the computer);
+  // pots/install-pots.* refuse such a machine too. An explicit --role reclassifies it.
+  const markedDev = previousRole === "dev" && opts.role === undefined;
+  const devRefusal = "This machine is marked as a development machine (state/machine-role.json), and Pots must never run where you develop. Use a separate machine for Pots (docs/pots-runbook.md).";
+  // The Pots kit installer also refuses the root account, so asking a root user about Pots only
+  // sends them through every question before the installer says no (as a fresh container's user, root is common).
+  const rootRefusal = "Pots can't be turned on from the root account: its installer refuses it, because Pots gets full control of the computer. Sign in as a standard (non-admin) user and run setup again.";
+  if (opts.profile === "pots" && markedDev) throw new Error(devRefusal);
+  if (opts.profile === "pots" && isRoot) throw new Error(rootRefusal);
   const commandRuns = (cmd) => runCmd(cmd, ["--version"]).status === 0;
+  // Windows: Pi's installer puts itself on the user's PATH; a new terminal sees it.
+  const onShellPath = deps.onShellPath ?? ((dir) => platform === "win32" || profilePutsOnPath(dir));
   let piCmd = findPi();
 
   say("SubQ harness setup");
@@ -505,16 +537,7 @@ export async function setup(opts, deps = {}) {
   }
 
   // --- machine -------------------------------------------------------------------
-  // A machine marked dev must never get Pots (it has full control of the computer);
-  // pots/install-pots.* refuse such a machine too. An explicit --role reclassifies it.
-  const markedDev = previousRole === "dev" && opts.role === undefined;
-  const devRefusal = "This machine is marked as a development machine (state/machine-role.json), and Pots must never run where you develop. Use a separate machine for Pots (docs/pots-runbook.md).";
-  // The Pots kit installer also refuses the root account, so asking a root user about Pots only
-  // sends them through every question before the installer says no (as a fresh container's user, root is common).
-  const rootRefusal = "Pots can't be turned on from the root account: its installer refuses it, because Pots gets full control of the computer. Sign in as a standard (non-admin) user and run setup again.";
   let profile = opts.profile ?? (["cli", "pots"].includes(previous.profile) ? previous.profile : "cli");
-  if (opts.profile === "pots" && markedDev) throw new Error(devRefusal);
-  if (opts.profile === "pots" && isRoot) throw new Error(rootRefusal);
   if (profile === "pots" && markedDev) profile = "cli";
   const askPots = interactive && opts.profile === undefined;
   if (askPots && isRoot) {
@@ -752,7 +775,16 @@ export async function setup(opts, deps = {}) {
       piTodo = `Install Pi (see the hint above), then run setup again:\n    ${rerun}`;
       problems.push("Pi is not installed: its installer did not finish");
     }
-    if (piCmd && piCmd !== "pi") todo.push(`Open a new terminal so the pi command is on your PATH (for now: ${/\s/.test(piCmd) ? `"${piCmd}"` : piCmd})`);
+  }
+  // Pi was found by its full path only: this terminal cannot run `pi`. A new one can only if a shell profile
+  // puts the folder on the PATH, which Pi's installer does when it is asked and not when it runs unattended.
+  const piShown = piCmd && /\s/.test(piCmd) ? `"${piCmd}"` : piCmd;
+  let piOnNewPath = true;
+  if (piCmd && piCmd !== "pi") {
+    const piDir = path.dirname(piCmd);
+    piOnNewPath = onShellPath(piDir);
+    if (piOnNewPath) todo.push(`Open a new terminal so the pi command is on your PATH (for now: ${piShown})`);
+    else todo.push(`Put Pi on your PATH, so that pi works in a new terminal: add this line to your shell profile (~/.bashrc, ~/.zshrc or similar):\n    export PATH="${piDir}:$PATH"`);
   }
   if (piCmd) {
     say("Starting Pi once so it installs your configured packages (the first time this can take a minute or two)...");
@@ -783,7 +815,9 @@ export async function setup(opts, deps = {}) {
   else say(result.written || changes.length ? "Setup is done." : "Setup is done; nothing needed changing.");
   // No "cd ... && pi": Windows PowerShell 5.1 has no &&.
   if (piCmd) {
-    say(`To start Pi, open ${piCmd === "pi" ? "a" : "a new"} terminal in your project folder and run:  pi`);
+    if (piCmd === "pi") say("To start Pi, open a terminal in your project folder and run:  pi");
+    else if (piOnNewPath) say("To start Pi, open a new terminal in your project folder and run:  pi");
+    else say(`To start Pi, open a terminal in your project folder and run:  ${piShown}`);
     // Pi loads the harness by this clone's absolute path; a moved clone silently drops the router.
     sayWrapped(`Pi loads the harness from ${repo}, so keep that folder where it is.`);
   }
