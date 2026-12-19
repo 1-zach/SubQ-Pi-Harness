@@ -11,7 +11,8 @@
 //   (https://pi.dev/install.sh, or install.ps1 on Windows; npm when curl is missing);
 // - Pots on or off (default off). On makes this a Pots machine (profile and role
 //   "pots") and installs the Pots kit with pots/install-pots.sh or .ps1. Pots gets full
-//   control of the computer, so it is refused on a machine marked as a dev machine;
+//   control of the computer, so it is refused on a machine marked as a dev machine and
+//   on the root account (the kit installer refuses root, so the question is skipped there);
 // - otherwise, whether you work on the harness itself (the dev role, which also
 //   turns on this repo's git hooks);
 // - optional package groups (config/settings.fragment.json "packagesExtras");
@@ -38,6 +39,8 @@
 //
 // Installers (Pi's, the Pots kit) and `pi login` run last, after the config and keys
 // are written, with the terminal handed over to them.
+// If an installer does not finish, the config and keys stay saved, the closing
+// line says so, "Still to do" lists the step first, and the CLI exits 1.
 //
 // --non-interactive asks nothing: it takes flags, earlier answers and defaults,
 // saves no keys, installs Pi only with --install-pi, and fails if no SubQ key is
@@ -152,6 +155,13 @@ export function keyProblem(key) {
   if (key.startsWith("!") || key.startsWith("$")) return "it starts with ! or $, which Pi reads as a command or a variable";
   if (key.length < 8) return "it is too short to be an API key";
   return null;
+}
+
+/** Why this Node.js version is too old for setup (22.19+), or null. Says how to fix it. */
+export function nodeProblem(version) {
+  const [major, minor] = String(version).split(".").map(Number);
+  if (major > 22 || (major === 22 && minor >= 19)) return null;
+  return `Node.js 22.19+ is required; found ${version}. Install a current Node.js from https://nodejs.org (or with nvm or fnm), then run setup again.`;
 }
 
 /** True when `child` is `parent` or inside it. */
@@ -312,9 +322,13 @@ function defaultFindPi(runCmd, agentDir) {
   return null;
 }
 
+const PI_DOWNLOAD_HINT = "Check that this computer can reach https://pi.dev (internet connection, proxy or firewall), or install Pi yourself by following https://pi.dev.";
+const PI_NPM_HINT = "If npm said EACCES (permission denied), its global folder isn't writable by your account: install Node.js with nvm or fnm in your home folder, or run `npm config set prefix ~/.npm-global` and add ~/.npm-global/bin to your PATH. Or install Pi by following https://pi.dev.";
+
 /**
  * How to install Pi here: Pi's official installer (https://pi.dev), or npm when
  * there is no curl. `has(cmd)` says whether a command runs. Null when neither works.
+ * `failHint` is what to tell the person when the install does not finish.
  */
 export function piInstallCommand(platform, has) {
   if (platform === "win32") {
@@ -324,15 +338,19 @@ export function piInstallCommand(platform, has) {
       shell: false,
       label: "Pi's official installer (irm https://pi.dev/install.ps1 | iex)",
       official: true,
+      failHint: PI_DOWNLOAD_HINT,
     };
   }
   if (has("curl")) {
-    return { cmd: "sh", args: ["-c", "curl -fsSL https://pi.dev/install.sh | sh"], label: "Pi's official installer (curl -fsSL https://pi.dev/install.sh | sh)", official: true };
+    // Download, then run: in `curl ... | sh` the exit status is sh's, and sh runs an empty script without a
+    // complaint, so an offline, blocked or failing pi.dev used to look like a finished install.
+    const script = 'tmp=$(mktemp "${TMPDIR:-/tmp}/pi-install.XXXXXX") || exit 1; trap \'rm -f "$tmp"\' EXIT; curl -fsSL https://pi.dev/install.sh -o "$tmp" || exit $?; sh "$tmp"';
+    return { cmd: "sh", args: ["-c", script], label: "Pi's official installer (curl -fsSL https://pi.dev/install.sh | sh)", official: true, failHint: PI_DOWNLOAD_HINT };
   }
   if (has("npm")) {
     // The harness supports Pi 1.x (packages/subq-harness/package.json peerDependencies), so npm stays on major 1.
     const args = ["install", "-g", "--ignore-scripts", "@earendil-works/pi-coding-agent@1"];
-    return { cmd: "npm", args, label: `npm (npm ${args.join(" ")})`, official: false };
+    return { cmd: "npm", args, label: `npm (npm ${args.join(" ")})`, official: false, failHint: PI_NPM_HINT };
   }
   return null;
 }
@@ -363,6 +381,8 @@ export async function setup(opts, deps = {}) {
   if (isInside(agentDir, repo)) {
     throw new Error(`The Pi agent directory ${agentDir} is inside this repository; keys saved there could be committed. Use a directory outside the clone.`);
   }
+  // The command that picks setup up again after a fix (it remembers the earlier answers).
+  const rerun = `node install/setup.mjs${opts.agentDir ? ` --agent-dir "${agentDir}"` : ""}`;
 
   const fragment = JSON.parse(fs.readFileSync(path.join(repo, "config", "settings.fragment.json"), "utf8"));
   const modelsTemplate = JSON.parse(fs.readFileSync(path.join(repo, "config", "models.json"), "utf8"));
@@ -378,6 +398,8 @@ export async function setup(opts, deps = {}) {
   const findPi = deps.findPi ?? (deps.hasPi ? () => (deps.hasPi() ? "pi" : null) : () => defaultFindPi(runCmd, agentDir));
   const platform = deps.platform ?? process.platform;
   const nodeMajor = Number((deps.nodeVersion ?? process.versions.node).split(".")[0]);
+  // Windows has no getuid; the Pots installer there checks for an elevated shell itself.
+  const isRoot = deps.isRoot ?? (typeof process.getuid === "function" && process.getuid() === 0);
   const commandRuns = (cmd) => runCmd(cmd, ["--version"]).status === 0;
   let piCmd = findPi();
 
@@ -408,15 +430,20 @@ export async function setup(opts, deps = {}) {
 
   // --- Pi ----------------------------------------------------------------------
   let piInstall = null;
+  // What to tell the person about Pi at the end, when it is still missing.
+  let piTodo = `Install Pi: run setup again and say yes when it offers to install Pi, or follow https://pi.dev and then run setup again (${rerun})`;
   if (!piCmd) {
     const method = piInstallCommand(platform, commandRuns);
     say("Pi isn't installed on this computer yet (https://pi.dev).");
     if (!method) {
       say("Setup can't install it here: that needs curl or npm. Setup still saves your config; install Pi, then re-run setup.");
+      piTodo = `Install Pi by following https://pi.dev (setup needs curl or npm to do it for you), then run setup again (${rerun})`;
     } else {
       let install = opts.installPi ?? false;
       if (interactive && opts.installPi === undefined) {
-        install = await askYesNo(`Install Pi now with ${method.label}? It runs at the end, after your answers are saved`, true);
+        say(`Setup can install it for you with ${method.label}.`);
+        say("It runs at the end, after your answers are saved.");
+        install = await askYesNo("Install Pi now?", true);
       }
       if (install) piInstall = method;
       else say("Setup still saves your config; install Pi, then re-run setup.");
@@ -429,10 +456,18 @@ export async function setup(opts, deps = {}) {
   // pots/install-pots.* refuse such a machine too. An explicit --role reclassifies it.
   const markedDev = previousRole === "dev" && opts.role === undefined;
   const devRefusal = "This machine is marked as a development machine (state/machine-role.json), and Pots must never run where you develop. Use a separate machine for Pots (docs/pots-runbook.md).";
+  // The Pots kit installer also refuses the root account, so asking a root user about Pots only
+  // sends them through every question before the installer says no (as a fresh container's user, root is common).
+  const rootRefusal = "Pots can't be turned on from the root account: its installer refuses it, because Pots gets full control of the computer. Sign in as a standard (non-admin) user and run setup again.";
   let profile = opts.profile ?? (["cli", "pots"].includes(previous.profile) ? previous.profile : "cli");
   if (opts.profile === "pots" && markedDev) throw new Error(devRefusal);
+  if (opts.profile === "pots" && isRoot) throw new Error(rootRefusal);
   if (profile === "pots" && markedDev) profile = "cli";
-  if (interactive && opts.profile === undefined) {
+  const askPots = interactive && opts.profile === undefined;
+  if (isRoot && (profile === "pots" || askPots)) {
+    say(`Pots stays off. ${rootRefusal}`);
+    profile = "cli";
+  } else if (askPots) {
     say("Pots is an always-on bot (Slack or terminal) with full control of this computer and no");
     say("approval step. Turn it on only for a dedicated machine (docs/pots-runbook.md).");
     const on = await askYesNo("Turn Pots on for this machine?", profile === "pots");
@@ -564,16 +599,21 @@ export async function setup(opts, deps = {}) {
   if (stable(previous) !== stable(state)) changes.push("remember these answers in state/setup.json");
   if (piInstall) changes.push(`install Pi with ${piInstall.label}`);
   const todo = [];
+  // Things the person asked setup to do that did not happen: they change the closing line and the exit status.
+  const problems = [];
   let potsKit = null;
+  let potsNeedsNode = false;
   if (profile === "pots" && !commandRuns("pots")) {
     const kit = potsKitCommand(platform, repo);
     if (nodeMajor >= 24) {
       potsKit = kit;
       changes.push(`install Pots (pi-durable-bot) with ${kit.label}`);
     } else {
+      potsNeedsNode = true;
       say("");
       say(`Pots needs Node.js 24 or newer; this is ${nodeMajor}. Setup saves the Pots config but doesn't install Pots yet.`);
-      todo.push(`Install Node.js 24+, then run ${kit.label} ${kit.args.at(-1)}`);
+      todo.push(`Install Node.js 24 or newer (https://nodejs.org), then run setup again to install Pots: ${rerun}`);
+      problems.push(`Pots is not installed: it needs Node.js 24 or newer (this is ${nodeMajor})`);
     }
   }
   if (profile !== "pots" && previous.profile === "pots" && commandRuns("pots")) {
@@ -630,11 +670,19 @@ export async function setup(opts, deps = {}) {
     const run = runCmd(piInstall.cmd, piInstall.args, { interactive: true, shell: piInstall.shell });
     piCmd = findPi();
     if (piCmd) say("Pi is installed.");
-    else say(`Pi's install ${run.status === 0 ? "finished, but pi can't be found yet" : "did not finish"}.`);
+    else if (run.status === 0) {
+      say("Pi's installer finished, but the pi command can't be found yet.");
+      piTodo = `Open a new terminal and run: pi --version. If it isn't found, follow https://pi.dev and then run setup again (${rerun})`;
+    } else {
+      say("Pi's install did not finish.");
+      say(piInstall.failHint);
+      piTodo = `Install Pi (see the hint above), then run setup again: ${rerun}`;
+      problems.push("Pi is not installed: its installer did not finish");
+    }
     if (piCmd && piCmd !== "pi") todo.push(`Open a new terminal so the pi command is on your PATH (for now: ${piCmd})`);
   }
   if (piCmd) {
-    say("Starting Pi once so it installs any newly configured packages...");
+    say("Starting Pi once so it installs your configured packages (the first time this can take a minute or two)...");
     runCmd(piCmd, ["--list-models"], { env: piEnv });
   }
   if (potsKit) {
@@ -644,9 +692,10 @@ export async function setup(opts, deps = {}) {
     if (run.status === 0) todo.push("Finish Pots with the steps the Pots installer printed above (pots login, pots init, Slack sign-in); see docs/pots-runbook.md");
     else {
       say("The Pots installer stopped; its message above says why.");
-      todo.push(`Install Pots once that is fixed: ${potsKit.label} ${potsKit.args.at(-1)}`);
+      todo.push(`Fix what the Pots installer reported above, then run setup again to install Pots: ${rerun}`);
+      problems.push("Pots is not installed: its installer did not finish");
     }
-  } else if (profile === "pots" && !todo.some((t) => t.includes("Node.js 24"))) {
+  } else if (profile === "pots" && !potsNeedsNode) {
     say("Pots is already installed; to update it, run the Pots kit installer again (docs/pots-runbook.md).");
   }
   if (anthropicLogin && piCmd && !deps.skipLogin) {
@@ -657,14 +706,17 @@ export async function setup(opts, deps = {}) {
   }
 
   say("");
-  say(result.written || changes.length ? "Setup is done." : "Setup is done; nothing needed changing.");
-  if (anthropicLogin) todo.push("Sign in to Claude: pi login anthropic");
-  if (!piCmd) todo.push("Install Pi: re-run this setup and let it install Pi, or follow https://pi.dev, then re-run this setup");
+  if (problems.length) say('Setup saved your configuration, but not everything finished (see "Still to do").');
+  else say(result.written || changes.length ? "Setup is done." : "Setup is done; nothing needed changing.");
+  if (piCmd) say(`${piCmd === "pi" ? "Start" : "In a new terminal, start"} Pi in any project folder:  cd <your project> && pi`);
+  // Pi comes first: the Claude sign-in and the rest need it.
+  if (anthropicLogin) todo.unshift("Sign in to Claude: pi login anthropic");
+  if (!piCmd) todo.unshift(piTodo);
   todo.push("Optional: set GITHUB_MCP_TOKEN and enable the github server in ~/.pi/agent/mcp.json");
   todo.push("Optional MCP sign-ins: /mcp-auth notion inside Pi");
   say("Still to do (only you can):");
   for (const t of todo) say(`  - ${t}`);
-  return { agentDir, changes, written: true };
+  return { agentDir, changes, written: true, problems };
 }
 
 const USAGE = `Usage: node install/setup.mjs [options]
@@ -697,15 +749,17 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.log(USAGE);
     process.exit(0);
   }
-  const [major, minor] = process.versions.node.split(".").map(Number);
-  if (major < 22 || (major === 22 && minor < 19)) {
-    console.error(`setup: Node.js 22.19+ is required; found ${process.versions.node}`);
+  const tooOld = nodeProblem(process.versions.node);
+  if (tooOld) {
+    console.error(`setup: ${tooOld}`);
     process.exit(1);
   }
   const io = terminalIo();
   try {
-    await setup(opts, { io });
+    const outcome = await setup(opts, { io });
     io.close();
+    // A step the person asked for did not finish (Pi, Pots): say so to scripts too.
+    if (outcome.problems?.length) process.exitCode = 1;
   } catch (error) {
     io.close();
     console.error(error instanceof SetupCancelled ? `\n${error.message}` : `setup: ${error.message}`);
