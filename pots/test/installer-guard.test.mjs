@@ -211,7 +211,21 @@ for (const { kind, flag, skip } of RUNNERS) {
     assert.equal(r.code, 0, r.stdout + r.stderr);
     assert.deepEqual(npmCalls(s.npmLog).map((a) => a[0]), ["view", "ls"]);
     assert.match(r.stdout, /pinned 0\.9\.1, registry latest 0\.9\.2/);
+    // The note is for the person running the kit, not for whoever maintains the pin.
+    assert.match(r.stdout, /a different version \(0\.9\.2\) is published\. This kit installs the tested one \(0\.9\.1\)\. To use another, read its changelog first, then pass --?[Pp]ots-?[Vv]ersion/);
+    assert.doesNotMatch(r.stdout, /PINNED_VERSION|PinnedVersion/);
     assert.match(r.stdout, /already installed/);
+  });
+
+  test(`${kind}: a version chosen with the flag is not described as the tested one`, { skip: skip || NODE_TOO_OLD || (ELEVATED ? "elevated shell" : false) }, async (t) => {
+    const s = sandbox(t);
+    s.env.PI_CODING_AGENT_DIR = kind === "sh" ? fwd(path.join(s.home, ".pi", "agent")) : path.join(s.home, ".pi", "agent");
+    s.env.FAKE_NPM_INSTALLED = "0.9.0";
+    s.env.FAKE_NPM_LATEST = "0.9.2";
+    const r = await run(kind, kind === "sh" ? [flag, "--pots-version=0.9.0"] : [flag, "-PotsVersion", "0.9.0"], s.env);
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /note: installing 0\.9\.0, as you asked with --?[Pp]ots-?[Vv]ersion\. This kit was tested with 0\.9\.1; the registry's latest is 0\.9\.2\./);
+    assert.doesNotMatch(r.stdout, /tested one \(0\.9\.0\)/, "the version the person chose is not the one the kit was tested with");
   });
 }
 

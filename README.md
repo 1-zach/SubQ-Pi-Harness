@@ -31,8 +31,7 @@ packages/subq-harness/     the Pi package (loaded from this clone)
   src/savant/              cross-process token lease, bounded cache warmer
   src/ui/                  HUD telemetry, /router-ui local panel
   agents/, workflows/      routed agent roster and autonomous-feature workflow
-  skills/                  eval-driven-development (ours) plus vendored TDD,
-                           systematic-debugging, verification-before-completion
+  skills/                  the shipped skills, ours and vendored (docs/skills.md)
 config/                    templates merged into ~/.pi/agent by the installer
 install/                   setup.mjs (guided) / install.ps1 / install.sh / merge-config.mjs
 bin/                       pi-rpc-worker.mjs (headless, worktree-isolated runs),
@@ -46,8 +45,14 @@ docs/                      overview, modes guide, desktop setup, Pots runbook
 
 ## Getting started
 
-Needs Node 22.19+ (Pots machines: 24+) and git. Setup installs Pi for you if
-it is missing.
+Needs git and Node 22.19+ (Pots machines: 24+); `node --version` shows what you
+have. Get Node from [nodejs.org](https://nodejs.org) or a version manager such
+as nvm or fnm. Setup checks the version first and tells you if it is too old (a
+very old Node, such as 12, cannot read the setup script at all and stops with a
+`SyntaxError`). [Pi](https://pi.dev) is the coding agent this repo configures.
+Setup installs it if it is missing: with Pi's official installer (curl on Linux
+and macOS, PowerShell on Windows; it needs to reach pi.dev) or, when there is no
+curl, with npm (it needs the npm registry).
 
 ```bash
 git clone https://github.com/1-zach/SubQ-Pi-Harness.git
@@ -60,7 +65,7 @@ The guided setup (same command on Windows, macOS and Linux) asks for:
 | What | Needed? | Default |
 |---|---|---|
 | Install Pi now, if it is missing (Pi's official installer from https://pi.dev; npm when there is no curl) | yes | yes |
-| Pots on or off: on makes this a dedicated Pots machine and installs the Pots kit | yes | off |
+| Pots on or off: on makes this a dedicated Pots machine and installs the Pots kit (not asked on the root account) | yes | off |
 | Whether you change the harness code itself (the `dev` role; turns on the git hooks; not asked when Pots is on) | yes | no |
 | Optional package groups (see [`docs/box-bootstrap.md`](docs/box-bootstrap.md)) | no | none |
 | Spend cap in US dollars (`subqHarness.budgetUsd`; 0 = no cap) | yes | 50 |
@@ -69,8 +74,9 @@ The guided setup (same command on Windows, macOS and Linux) asks for:
 | DeepInfra API key: DeepSeek, MiMo, Kimi and GLM | no | skip |
 | DeepSeek API key: DeepSeek V4.1 Flash direct | no | skip |
 
-Keys are typed without echo, checked against the provider's own API (skip with
-`--no-verify`), and saved only in Pi's credential file `~/.pi/agent/auth.json`
+Keys are typed without echo (in a real terminal: on Windows use PowerShell or
+Windows Terminal, as Git Bash shows them and setup says so), checked against the
+provider's own API (skip with `--no-verify`), and saved only in Pi's credential file `~/.pi/agent/auth.json`
 (mode 0600, outside the clone; setup refuses an agent directory inside the
 repository). A key already in your environment (`SUBQ_API_KEY`,
 `ANTHROPIC_API_KEY`, `DEEPINFRA_API_KEY`, `DEEPSEEK_API_KEY`) is used as is and
@@ -82,30 +88,102 @@ earlier answers are the defaults, and with the same answers nothing changes.
 `--non-interactive` takes flags and defaults, saves no keys, installs Pi only
 with `--install-pi`, and fails if no SubQ key is available.
 
+If something it was asked to do does not finish (Pi's download blocked by a
+proxy or firewall, npm without permission to write its global folder, the Pots
+installer stopping, the Claude sign-in left unfinished, git refusing to turn on
+the hooks), setup still keeps your configuration, says what to check, lists the
+step under "Still to do" and exits with status 1 (`--dry-run` reports the steps
+that could not finish in the same way). Fix the cause and run it again with the
+command it prints, which names the setup script by its full path, so it works
+from any folder.
+
+When setup is done, open a terminal in your own project folder and run `pi` (a
+new terminal if setup says it just installed Pi; if it says `pi` is not on your
+PATH yet, add the line it prints to your shell profile first). Starting it inside this clone works too, but the clone has its own
+`.pi/` settings, so Pi asks "Trust project folder?"; choose Trust only if you
+mean to work on the harness itself.
+
+Keep this clone where it is. Setup registers the harness with Pi by the clone's
+absolute path, so if you move or delete the folder Pi stops loading the harness
+without an error and `subq-router/auto` quietly disappears from the model list.
+If you move it, run setup again from the new location, then delete the old path
+from `packages` in `~/.pi/agent/settings.json`.
+
+The first time Pi starts it downloads the packages the harness lists (about ten,
+from npm and GitHub, so it needs git and access to both). Setup starts Pi once
+to do that and ignores a failure, so a blocked network shows up when you run
+`pi`, not as a setup error.
+
 Pots gets full control of the computer with no approval step, so turn it on
 only for a dedicated machine and a standard (non-admin) account. Turning it on
 sets the machine role to `pots` and runs `pots/install-pots.sh` (or
 `install-pots.ps1` on Windows), which installs the pinned `pi-durable-bot` and
 prints the steps that are yours (`pots login`, `pots init`, the Slack sign-in).
-Setup refuses Pots on a machine marked `dev`. Turning Pots off doesn't remove
-it; setup prints how. `--pots` and `--no-pots` answer the question from a script.
+Setup refuses Pots on a machine marked `dev`. On the root account the Pots
+installer refuses to run, so setup does not ask the question there, `--pots` is
+refused before anything is written, and a Pots answer saved earlier is kept (if
+Pots is not already installed, setup says it cannot install it and exits with
+status 1). Pots needs Node 24+: on an older Node setup saves the Pots
+configuration, says so before you confirm, leaves the install for a re-run on a
+newer Node and exits with status 1. If npm reports EACCES, its
+global folder is not writable by your account: use a Node installed in your home
+folder (nvm, fnm), or run `npm config set prefix ~/.npm-global` and add
+`~/.npm-global/bin` to your PATH. Turning Pots off doesn't remove it; setup
+prints how. `--pots` and `--no-pots` answer the question from a script.
 
 ### Scripted installs and updates
 
-The installers ask nothing; use them on machines you provision by script, or
-after `git pull`:
+To set a machine up from a script, run setup without questions. It needs a SubQ
+key (in the environment, or already saved) and installs Pi only when you pass
+`--install-pi`:
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File install\install.ps1 -Profile cli -Role dev
+```bash
+SUBQ_API_KEY=<key> node install/setup.mjs --non-interactive --install-pi
 ```
 
-or `install/install.sh --profile cli --role dev`. Add `--dry-run` / `-DryRun`
-to preview. The installer merges config while keeping your own entries (except where the fleet sets a value: default provider/model, compaction overrides, retry and notices),
-backs up every file it changes, never touches `auth.json`, and refuses
-templates containing secrets. Re-run it after `git pull`; a second run reports
-no changes. Keys stay local: `SUBQ_API_KEY`, `pi login anthropic`, optional
-`DEEPINFRA_API_KEY`, `DEEPSEEK_API_KEY` and `GITHUB_MCP_TOKEN` (or save them
-with `node install/setup.mjs`).
+(In PowerShell, run `$env:SUBQ_API_KEY = "<key>"` first.) This route does not
+save the key, so keep `SUBQ_API_KEY` set in the shell where you start Pi, or run
+the guided setup once to save it. Pi's installer does not edit your shell
+profile when no terminal is attached; setup then prints the `export PATH=...`
+line to add, so that `pi` works in a new terminal.
+
+The installers below ask nothing either; use them after `git pull` or on a
+machine that already has Pi. They need Pi to be installed and stop with a
+message if it is not, even with `--dry-run`. On Linux or macOS:
+
+```bash
+install/install.sh --profile cli --role cli
+```
+
+On Windows, run this in PowerShell or cmd from the repo root (not Git Bash,
+which eats the backslashes):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File install\install.ps1 -Profile cli -Role cli
+```
+
+Use `--role dev` / `-Role dev` on a machine where you change the harness code:
+it also turns on this clone's git hooks, and a machine marked `dev` refuses Pots.
+Add `--dry-run` / `-DryRun` to preview. The installer merges config while
+keeping your own entries, except for what the harness owns and sets again on
+every run: the default provider, model and thinking level; cache warming; the
+retry, notices and compaction settings it names; the version pins and filters of
+the packages it ships (retired ones are removed); the providers and models it
+ships, prices included; and the `enabled` and `exposure` values it sets on its
+MCP servers (ten optional servers ship switched off, so a `github` server you
+switched on is switched off again by the next run). It also pins `@latest` MCP
+arguments to the template's version. It writes `settings.json`, `models.json`,
+`mcp.json` and `AGENTS.md` under `~/.pi/agent` (or `$PI_CODING_AGENT_DIR`),
+copies the files in `extensions/` only when they are not there yet, and writes
+`state/machine-role.json` when you pass a role. It backs up every file it
+changes to `~/.pi/agent/backups/`, never touches `auth.json` (only `node
+install/setup.mjs` writes it), and refuses templates containing secrets.
+Re-run it after `git pull`; a second run reports no changes. Keys stay local:
+`SUBQ_API_KEY`, `pi login anthropic`, optional `DEEPINFRA_API_KEY`,
+`DEEPSEEK_API_KEY` and `GITHUB_MCP_TOKEN`. An environment variable only reaches
+Pi if it is set in the shell where you start Pi. `node install/setup.mjs` saves
+the SubQ, Anthropic, DeepInfra and DeepSeek keys for you; `GITHUB_MCP_TOKEN`
+stays an environment variable.
 
 Pots machines: see [`docs/pots-runbook.md`](docs/pots-runbook.md). The Pots
 installer refuses to run on a machine marked `dev`.
@@ -136,7 +214,13 @@ restore the gate; the installer never adds or removes it.
 
 ## Tests
 
+Run these on Node 24, as CI does (on Node 22 most of
+`bin/test/fleet-loop.test.mjs` is cancelled), and install the host packages
+first: without them six harness tests fail with `Cannot find package 'typebox'`
+and `tsc` reports TS2688. CI pins Pi 1.10.0.
+
 ```bash
+npm install --no-save --no-package-lock typescript@5 @types/node@24 @earendil-works/pi-coding-agent@1.10.0
 node --test --experimental-test-coverage --test-coverage-lines=97 --test-coverage-branches=87 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage-harness.lcov packages/subq-harness/test/*.test.ts && node scripts/coverage-ratchet.mjs coverage-harness.lcov
 node --test install/test/*.test.mjs
 node --test bin/test/*.test.mjs
@@ -151,18 +235,11 @@ node bin/pi-eval.mjs selftest evals/suites/smoke.json
 ```
 
 The exact list the agent's `verify` tool runs is in `.pi/settings.json`, and a test
-fails if a glob or path there matches nothing.
+fails if a glob or path there matches nothing. `node scripts/gate.mjs` runs that
+list (`--list` shows it).
 
 Supported host: Pi `>=1.8 <2` (CI typechecks and tests against the latest pinned release; boxes running 1.8 are supported, and 1.10.0 has been run for real - canary 2026-12-14).
 
-The composition-root test (`test/index.test.ts`) skips unless the host packages are installed (see below).
+The composition-root test (`test/index.test.ts`) skips unless the host packages are installed.
 
-To typecheck locally against the host's types (CI pins Pi 1.10.0):
-
-```bash
-npm install --no-save --no-package-lock typescript@5 @types/node@24 @earendil-works/pi-coding-agent@1.10.0
-npx tsc -p packages/subq-harness/tsconfig.json
-npx tsc -p tsconfig.extensions.json
-```
-
-CI runs all of these on a self-hosted Linux runner and a self-hosted Windows PC, plus a typecheck against the pinned Pi, an oxlint check and a docs lint.
+CI's `test` job runs these on a self-hosted Linux runner and a self-hosted Windows PC (coverage floors and ratchet on Linux only). Linux also runs oxlint (blocking) and, advisory only, a flake canary, a mutation check on pull requests, a typecheck against the latest Pi, a skills scan and a docs lint.

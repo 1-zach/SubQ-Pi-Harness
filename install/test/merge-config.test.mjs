@@ -440,3 +440,53 @@ test("linkSkill never touches a real folder, and replaces its own stale link", (
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test("a byte-order mark at the start of a config file is ignored, and a broken models.json or mcp.json is refused with the file named", () => {
+  // PowerShell 5.1's Set-Content -Encoding UTF8 and some editors write a BOM. JSON.parse chokes on it.
+  const dir = seedAgentDir();
+  try {
+    for (const file of ["settings.json", "models.json", "mcp.json"]) {
+      const target = path.join(dir, file);
+      fs.writeFileSync(target, `\uFEFF${fs.readFileSync(target, "utf8")}`);
+    }
+    const first = run({ agentDir: dir, profile: "cli", role: "dev" });
+    assert.ok(first.written, "a BOM does not stop the merge");
+    assert.equal(run({ agentDir: dir, profile: "cli", role: "dev" }).written, false, "and the next run changes nothing");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  for (const [file, pattern] of [
+    ["models.json", /models\.json is not valid JSON/],
+    ["mcp.json", /mcp\.json is not valid JSON/],
+  ]) {
+    const broken = seedAgentDir();
+    try {
+      fs.writeFileSync(path.join(broken, file), "{ not json");
+      assert.throws(() => run({ agentDir: broken, profile: "cli", role: "dev" }), pattern);
+    } finally {
+      fs.rmSync(broken, { recursive: true, force: true });
+    }
+  }
+});
+
+test("an empty config file is the same as a missing one, and a machine-role.json with a byte-order mark still counts", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-"));
+  try {
+    // A file left empty by a crash or created with `touch`: nothing in it to keep, nothing to refuse.
+    fs.writeFileSync(path.join(dir, "settings.json"), "");
+    fs.writeFileSync(path.join(dir, "models.json"), "  \n");
+    fs.writeFileSync(path.join(dir, "mcp.json"), "\uFEFF");
+    const first = run({ agentDir: dir, profile: "cli", role: "dev" });
+    assert.ok(first.written, "an empty file does not stop the merge");
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "settings.json"), "utf8")).defaultProvider, "subq-router");
+
+    // PowerShell 5.1 writes a BOM into a file it creates with -Encoding UTF8. The role in it is still the role.
+    const roleFile = path.join(dir, "state", "machine-role.json");
+    fs.writeFileSync(roleFile, `\uFEFF${fs.readFileSync(roleFile, "utf8")}`);
+    const again = run({ agentDir: dir, profile: "cli", role: "dev" });
+    assert.equal(again.written, false, "the next run changes nothing");
+    assert.deepEqual(again.changes ?? [], []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

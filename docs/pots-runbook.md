@@ -46,7 +46,7 @@ The pinned version is `pi-durable-bot` **0.9.1**, which was npm `latest` on 2026
 ## 2. Install
 
 ```sh
-git clone git@github.com:<owner>/pi-subq-harness.git ~/src/pi-subq-harness     # keep repos outside ~/.pots
+git clone https://github.com/1-zach/SubQ-Pi-Harness.git ~/src/pi-subq-harness     # keep repos outside ~/.pots
 cd ~/src/pi-subq-harness
 ./pots/install-pots.sh --yes-this-is-a-pots-machine                       # Linux / macOS
 ```
@@ -57,7 +57,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\pots\install-pots.ps1 -Yes
 
 Or run the guided setup, `node install/setup.mjs`, and answer yes to "Turn Pots on for this machine?". It saves the
 harness config with the `pots` role, then runs the same installer for you (`--pots` answers from a script). It refuses
-on a machine marked `dev`, and skips the installer on Node older than 24.
+on a machine marked `dev`, does not ask on the root account (the installer refuses root, and `--pots` is refused
+there), and skips the installer on Node older than 24. When it cannot install Pots it keeps the configuration, says
+what to do and exits with status 1.
 
 The installer does the following, in order:
 
