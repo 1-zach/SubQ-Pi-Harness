@@ -150,7 +150,10 @@ the full `-Extras` table are in [box-bootstrap.md](box-bootstrap.md).
   says how to enable it): `code-review-graph`, `codebase-memory` (alternatives to
   the default `codegraph`: run one), `headroom` (only after a pi-eval long-context
   A/B), `scrapling` (gated: anti-bot evasion), `ai-memory` / `hindsight` (pick
-  one; hindsight needs an LLM key).
+  one; hindsight needs an LLM key), `zerogrep` (SubQ Repo RAM; spends outside
+  the budget ledger, so turn it on per project with `/mcp-adapter enable zerogrep`
+  and `/reload`; needs `uv` and `SUBQ_API_KEY` exported, and `.zerogrep/` belongs
+  in your global gitignore).
 
 ## Known cosmetic issue
 

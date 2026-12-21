@@ -279,6 +279,36 @@ test("mcp.json: codegraph is on and pinned; servers needing a host install, a lo
   }
 });
 
+test("mcp.json: zerogrep is pinned to a commit, ships disabled and deferred, and cannot be pointed off SubQ", () => {
+  const { mcpServers } = JSON.parse(fs.readFileSync(path.join(repo, "config", "mcp.json"), "utf8"));
+  const zg = mcpServers.zerogrep;
+  assert.ok(zg, "zerogrep is in the template");
+  assert.equal(zg.command, "uvx");
+  const from = zg.args[zg.args.indexOf("--from") + 1];
+  assert.match(from, /^git\+https:\/\/github\.com\/yigitkucuk\/zerogrep@[0-9a-f]{40}$/, "pinned to a full commit, not a branch or a moving tag");
+  assert.deepEqual(zg.args.slice(zg.args.indexOf("--from") + 2), ["zerogrep", "serve-mcp", "--root", "."], "serves the repo Pi runs in");
+  assert.ok(!zg.args.includes("install"), "never `zerogrep install` (it writes client configs)");
+  // ZeroGrep reads the repo's .env for SUBQ_BASE_URL; a pinned value keeps the key from going to another host.
+  assert.equal(zg.env?.SUBQ_BASE_URL, "https://api.subq.ai/v1");
+  assert.ok(!("SUBQ_API_KEY" in (zg.env ?? {})), "the key is inherited from the environment, never written here");
+  // Pi's mcp.json takes `timeout` in seconds (pi-mcp-adapter maps it to requestTimeoutMs).
+  assert.ok(zg.timeout >= 900, "Savant reads outlast the 60 s MCP default");
+  assert.ok(!("requestTimeoutMs" in zg), "an adapter-only key in Pi's mcp.json is ignored");
+  assert.equal(zg.enabled, false, "spends SubQ credit outside the budget ledger, so it is opt-in");
+  assert.equal(zg.exposure, "deferred");
+  assert.ok(zg.description.includes("/mcp-adapter enable zerogrep"), "says how to enable it");
+});
+
+test("mcp merge adds zerogrep to a box without it and keeps a box's own zerogrep pin", () => {
+  const template = JSON.parse(fs.readFileSync(path.join(repo, "config", "mcp.json"), "utf8"));
+  const added = mergeMcp({ mcpServers: {} }, template);
+  assert.deepEqual(added.mcpServers.zerogrep, template.mcpServers.zerogrep);
+  const own = { command: "uvx", args: ["--from", "git+https://github.com/yigitkucuk/zerogrep@main", "zerogrep", "serve-mcp", "--root", "."] };
+  const kept = mergeMcp({ mcpServers: { zerogrep: own } }, template).mcpServers.zerogrep;
+  assert.deepEqual(kept.args, own.args, "a git ref is not an npm pin and is never rewritten");
+  assert.equal(kept.enabled, false, "the fleet owns enabled");
+});
+
 test("a non-object or malformed settings.json is refused with the file named", () => {
   for (const [text, pattern] of [
     ["[]", /settings\.json must contain a JSON object/],
