@@ -65,6 +65,24 @@
       ],
       "description": "Pack a local or remote repository into one file for long-context reading (SubQ Savant 4M); use --compress for very large repos"
     },
+    "zerogrep": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "git+https://github.com/yigitkucuk/zerogrep@b3eff888795c18cb822203b4815652eb30c6b7c8",
+        "zerogrep",
+        "serve-mcp",
+        "--root",
+        "."
+      ],
+      "env": {
+        "SUBQ_BASE_URL": "https://api.subq.ai/v1"
+      },
+      "timeout": 900,
+      "enabled": false,
+      "exposure": "deferred",
+      "description": "ZeroGrep v0.2.0 (MIT, pinned to its tag commit): Repo RAM on SubQ Savant 1.4 plus Snap 1.3 routing. Packs the repo into one cached Savant prefix and returns disk-verified file:line answers (surgical_brief, blast_radius, locate, sweep, review_pr, audit_security). Spends SubQ credit outside the harness budget ledger and the Savant token lease, so it ships disabled: enable it per project with `/mcp-adapter enable zerogrep`, then /reload. Needs uv and SUBQ_API_KEY in the environment (a key saved only in auth.json does not reach MCP servers). SUBQ_BASE_URL is pinned because ZeroGrep reads the repo's .env. It writes state to .zerogrep/ in the repo root. Do not run `zerogrep install`."
+    },
     "deepwiki": {
       "url": "https://mcp.deepwiki.com/mcp",
       "description": "Generated wikis and Q&A for public GitHub repositories (generated content can be wrong)"

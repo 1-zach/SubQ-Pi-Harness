@@ -192,7 +192,7 @@ export function verifyRequest(providerId, key, modelsTemplate) {
     return { url: "https://api.anthropic.com/v1/models", headers: { "x-api-key": key, "anthropic-version": "2023-06-01" } };
   }
   const base = modelsTemplate?.providers?.[providerId]?.baseUrl;
-  if (typeof base !== "string" || !/^https:\/\//.test(base)) return null;
+  if (typeof base !== "string" || !base.startsWith("https://")) return null;
   return { url: `${base.replace(/\/+$/, "")}/models`, headers: { Authorization: `Bearer ${key}` } };
 }
 
