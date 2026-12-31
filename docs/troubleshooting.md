@@ -305,7 +305,7 @@ sha256 checked. Measured on this repo: 2,449 commits and 4.5 MB of history in 41
 
 ## Landing in this repo when CI is unavailable
 
-The self-hosted runner can be offline for hours, and the queue then shows every run as queued.
+GitHub refuses to start jobs once the month's included Actions usage is spent.
 The owner's push rule allows a push to main on a green FULL local gate, so:
 
     # the exact list: .pi/settings.json -> subqHarness.verify
@@ -316,4 +316,4 @@ Run all of it (a few minutes), keep the numbers from the coverage line, and only
     env -u GITHUB_TOKEN -u GH_TOKEN git push origin HEAD:main
 
 Chain the two with `&&`, never `;` - one flaky suite once pushed a red tree.
-If the runner is offline, say so in the commit message (it explains why there is no CI link).
+If CI could not run, say so in the commit message (it explains why there is no CI link).

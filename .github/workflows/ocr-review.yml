@@ -41,7 +41,7 @@ permissions:
   contents: read
 jobs:
   review:
-    runs-on: ${{ inputs.runner == 'linux' && 'linux' || fromJSON('["self-hosted","Windows","X64"]') }}
+    runs-on: ${{ inputs.runner == 'linux' && 'ubuntu-latest' || 'windows-latest' }}
     env:
       HAS_KEY: ${{ secrets.OCR_LLM_TOKEN != '' }}
       OCR_VERSION: 1.14.11
