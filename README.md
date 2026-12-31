@@ -165,4 +165,4 @@ npx tsc -p packages/subq-harness/tsconfig.json
 npx tsc -p tsconfig.extensions.json
 ```
 
-CI runs all of these on a self-hosted Linux runner and a self-hosted Windows PC, plus a typecheck against the pinned Pi, an oxlint check and a docs lint.
+CI runs all of these on GitHub-hosted Linux and Windows runners, plus a typecheck against the pinned Pi, an oxlint check and a docs lint.

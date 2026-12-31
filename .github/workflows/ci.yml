@@ -3,15 +3,14 @@ on:
   push:
     branches-ignore: [fleet-mail]   # coordination branch: its commits must not trigger CI
   pull_request:
-# Runners: a self-hosted Linux runner (`linux`) and a self-hosted Windows PC. Never the
-# GitHub-hosted runners: Actions minutes are not to be used.
+  workflow_dispatch:
+# Runners: GitHub-hosted, `ubuntu-latest` and `windows-latest`.
 #
 # `test` and `oxlint` gate merges; every other job below is advisory (it has
 # `continue-on-error: true`), so a third-party tool cannot block a merge. Its
 # check still shows red when it finds something. Do not mark an advisory job as
 # required in branch protection until its "blocking when" note is met.
-# One runner (the Windows PC) serves every leg until Linux runner jobs are funded: a newer push to the
-# same branch or PR supersedes the older run instead of queueing behind it - but never on main,
+# A newer push to the same branch or PR supersedes the older run - but never on main,
 # where a cancelled run would leave the default branch with no verdict at all: a run on main
 # must finish, so red or green there means something.
 concurrency:
@@ -22,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [linux, [self-hosted, Windows, X64]]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -35,20 +34,20 @@ jobs:
         run: node scripts/scan-secrets.mjs --history
       - name: Install host packages (harness tests and typecheck)
         run: npm install --no-save --no-package-lock typescript@5 @types/node@24 @earendil-works/pi-coding-agent@1.10.0
-      # The coverage floors are enforced on the linux leg only: they match the
+      # The coverage floors are enforced on the Linux leg only: they match the
       # local verify gate (.pi/settings.json), where 97.9% lines / 86.2%
-      # branches were measured, and the single Windows runner is the scarce one.
+      # branches were measured, and Windows minutes cost more.
       # The global floors are the gate's floor; the ratchet below them stops a
       # well-covered module from hiding a weak one (per-file baseline, new-file
       # floor, and every source file must be loaded by some test at all).
-      - name: Harness unit tests with the coverage floor and the per-file ratchet (linux)
-        if: matrix.os == 'linux'
+      - name: Harness unit tests with the coverage floor and the per-file ratchet (ubuntu)
+        if: matrix.os == 'ubuntu-latest'
         working-directory: packages/subq-harness
         run: node --test --experimental-test-coverage --test-coverage-lines=97 --test-coverage-branches=87 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage-harness.lcov test/*.test.ts && node ../../scripts/coverage-ratchet.mjs coverage-harness.lcov
         env:
           SUBQ_API_KEY: ci-dummy-key-never-used
       - name: Harness unit tests (other runners)
-        if: matrix.os != 'linux'
+        if: matrix.os != 'ubuntu-latest'
         working-directory: packages/subq-harness
         run: node --test test/*.test.ts
         env:
@@ -58,7 +57,7 @@ jobs:
       # (order-dependent or not). Advisory: a flake must not block an unrelated
       # merge, but it should be visible where it happened.
       - name: Flake canary (harness suite, 3 runs)
-        if: matrix.os == 'linux'
+        if: matrix.os == 'ubuntu-latest'
         continue-on-error: true
         run: node scripts/flake-hunt.mjs --runs 3 packages/subq-harness/test/*.test.ts
         env:
@@ -94,7 +93,7 @@ jobs:
     if: github.event_name == 'pull_request'
     name: mutation-check (in-diff)
     continue-on-error: true
-    runs-on: linux
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -114,14 +113,14 @@ jobs:
   # is bumped. Advisory forever by design: when it goes red, bump the pin in
   # `test` (and fix the code) rather than making this job required.
   pi-canary:
-    # advisory: main and PRs only, so box-branch pushes don't queue it on the single runner
+    # advisory: main and PRs only, so box-branch pushes don't spend minutes on it
     if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
     name: pi-canary (typecheck vs Pi @latest)
     continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
-        os: [linux, [self-hosted, Windows, X64]]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -140,15 +139,15 @@ jobs:
 
   # oxc-project/oxc: fast JS/TS lint, with the binary sha256-pinned like the
   # other tools (scripts/ci/tools.json). `.oxlintrc.json` curates the rules.
-  # Linux only: linting is platform-independent and the Windows runner is shared.
+  # Linux only: linting is platform-independent and Windows minutes cost more.
   # --max-warnings 0 is a ratchet at today's count (0 warnings, 0 errors on
   # 2026-12-12), so any new warning shows red.
   oxlint:
     # BLOCKING: the tree has been oxlint-clean since the curated config landed, so a
     # new warning is a real regression. Main and PRs only, so box-branch pushes
-    # don't queue it on the single runner.
+    # don't spend minutes on it.
     if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
-    runs-on: linux
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -174,7 +173,7 @@ jobs:
   # Blocking when: SkillSpector's parser can finish those files, or they are
   # rewritten shorter.
   skills-scan:
-    # advisory: main and PRs only, so box-branch pushes don't queue it on the single runner
+    # advisory: main and PRs only, so box-branch pushes don't spend minutes on it
     # The scan fingerprints findings against scripts/ci/skills-scan-baseline.json
     # (reviewed), so the vendored skills' known findings do not fail it while a
     # NEW class of finding does. Regenerate the baseline deliberately only.
@@ -183,7 +182,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [linux, [self-hosted, Windows, X64]]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -219,13 +218,13 @@ jobs:
   # Blocking when: the remaining ~330 style lints are fixed or their rules
   # ignored; then make scripts/ci/docs-lint.mjs exit 1 on any lint.
   docs-lint:
-    # advisory: main and PRs only, so box-branch pushes don't queue it on the single runner
+    # advisory: main and PRs only, so box-branch pushes don't spend minutes on it
     if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
     continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
-        os: [linux, [self-hosted, Windows, X64]]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
