@@ -3,6 +3,10 @@ name: workers-best-practices
 description: Cloudflare Workers best practices for production applications. Use when writing, reviewing, or configuring Workers.
 ---
 
+# Workers Best Practices
+
+<!-- Vendored from cloudflare/skills skills/workers-best-practices (Apache-2.0). Modified for Pi by pi-subq-harness: added this top-level heading. -->
+
 Your knowledge of Cloudflare Workers APIs, types, and configuration may be outdated. **Prefer retrieval over pre-training** when writing or reviewing Workers code.
 
 Use the project's installed versions, generated types, and Wrangler compatibility settings as the baseline for existing code. Retrieve relevant Cloudflare documentation to verify API, configuration, runtime behavior, and limit claims.

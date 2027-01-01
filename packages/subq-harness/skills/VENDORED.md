@@ -68,6 +68,8 @@ and scans every file for secret-shaped strings and pipe-to-shell installers.
   `executing-plans/scripts/` also carries upstream's `subagent-driven-development/scripts` (local git
   and file operations only) because `task-start`/`task-done` call them. The branch finish step now
   says "full checks green, report; no merge or push without approval".
+- `workers-best-practices`: a top-level heading was added to `SKILL.md` (SkillEvaluator requires one); nothing else changed.
+- `using-git-worktrees`: "No package.json/Cargo.toml" became "No package.json or Cargo.toml", which reads as two files and not one path.
 - `diagnosing-bugs`: unchanged; `scripts/hitl-loop.template.sh` only prompts in a terminal.
   `handoff`: "Skill tool" became `/skill:<name>`; model invocation is allowed so an agent can hand
   off before compaction.
