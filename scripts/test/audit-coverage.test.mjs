@@ -101,12 +101,12 @@ test("weakCovered names only covered files whose base name another file shares",
   fs.mkdirSync(path.join(src, "other"));
   fs.writeFileSync(path.join(src, "other", "a.ts"), "");
   // The note names a.ts once; both a.ts files count as covered, and only those are weak.
-  assert.deepEqual(weakCovered(src, [".ts"], notesText(notes)), ["a.ts", path.join("other", "a.ts")]);
+  assert.deepEqual(weakCovered(src, [".ts"], notesText(notes)), ["a.ts", "other/a.ts"]);
   // b.ts is unique: naming it is a strong match.
   assert.deepEqual(weakCovered(src, [".ts"], "b.ts"), []);
   // The caller passes the text without its Not read sections: a name there covers nothing, so nothing is weak.
   const raw = "b.ts\n\n## Not read\n\na.ts\n";
-  assert.deepEqual(weakCovered(src, [".ts"], raw), ["a.ts", path.join("other", "a.ts")]);
+  assert.deepEqual(weakCovered(src, [".ts"], raw), ["a.ts", "other/a.ts"]);
   assert.deepEqual(weakCovered(src, [".ts"], withoutNotRead(raw)), []);
 });
 
@@ -115,10 +115,10 @@ test("a weak match stops being weak once a note names a longer unique suffix", (
   fs.mkdirSync(path.join(src, "other"));
   fs.writeFileSync(path.join(src, "other", "a.ts"), "");
   // Both files are named a.ts, so a bare base name is weak for both...
-  assert.deepEqual(weakCovered(dir, [".ts"], "a.ts"), [path.join("src", "a.ts"), path.join("src", "other", "a.ts")]);
+  assert.deepEqual(weakCovered(dir, [".ts"], "a.ts"), ["src/a.ts", "src/other/a.ts"]);
   // ...and a path only one of them can have settles that one.
-  assert.deepEqual(weakCovered(dir, [".ts"], "src/a.ts"), [path.join("src", "other", "a.ts")]);
-  assert.deepEqual(weakCovered(dir, [".ts"], "other/a.ts"), [path.join("src", "a.ts")]);
+  assert.deepEqual(weakCovered(dir, [".ts"], "src/a.ts"), ["src/other/a.ts"]);
+  assert.deepEqual(weakCovered(dir, [".ts"], "other/a.ts"), ["src/a.ts"]);
 });
 
 test("the script prints weak matches only with --weak", (t) => {
@@ -132,7 +132,7 @@ test("the script prints weak matches only with --weak", (t) => {
   const plain = JSON.parse(run("--json"));
   assert.equal(plain.weak, undefined);
   const json = JSON.parse(run("--weak", "--json"));
-  assert.deepEqual(json.weak[0].files, ["a.ts", path.join("other", "a.ts")]);
+  assert.deepEqual(json.weak[0].files, ["a.ts", "other/a.ts"]);
 });
 
 test("byDirectory groups by the first segment, the most uncovered first", (t) => {
