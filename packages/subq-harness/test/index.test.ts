@@ -1426,7 +1426,7 @@ test("the execution ledger records file activity and skips a failed write", { sk
   }
 });
 
-test("the flaky rerun uses $SHELL when set and sh when not, without crashing", { skip }, async (t) => {
+test("the flaky rerun uses $SHELL when set (sh on Windows) and sh when not, without crashing", { skip }, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "harness-rerun-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const marker = path.join(dir, "marker");
@@ -1449,10 +1449,16 @@ test("the flaky rerun uses $SHELL when set and sh when not, without crashing", {
   const rerun = async (toolCallId: string) => {
     // The rerun reads the command the tool_call hook recorded for this call.
     await toolCall({ toolName: "bash", input: { command: "node --test missing.test.mjs" }, toolCallId }, { ...ctx, cwd: dir });
-    await toolResult({ toolName: "bash", input: { command: "node --test missing.test.mjs" }, isError: true, toolCallId, content: [] }, { ...ctx, cwd: dir });
+    return toolResult({ toolName: "bash", input: { command: "node --test missing.test.mjs" }, isError: true, toolCallId, content: [] }, { ...ctx, cwd: dir });
   };
-  await rerun("f1");
-  assert.match(fs.readFileSync(marker, "utf8"), /node --test missing\.test\.mjs/, "the rerun ran through $SHELL");
+  const first = await rerun("f1");
+  assert.match(JSON.stringify(first), /CONFIRMED FAILURE/, "the failed test command was rerun");
+  if (process.platform === "win32") {
+    // index.ts ignores $SHELL on Windows (a POSIX shell path there is not runnable) and uses sh.
+    assert.equal(fs.existsSync(marker), false, "on Windows the rerun does not go through $SHELL");
+  } else {
+    assert.match(fs.readFileSync(marker, "utf8"), /node --test missing\.test\.mjs/, "the rerun ran through $SHELL");
+  }
 
   // Each operand of the rerun condition matters on its own.
   const drive = async (toolCallId: string, command: string, isError: boolean) => {
@@ -1471,7 +1477,7 @@ test("the flaky rerun uses $SHELL when set and sh when not, without crashing", {
 
   delete process.env.SHELL;
   fs.rmSync(marker, { force: true });
-  await rerun("f2");
+  assert.match(JSON.stringify(await rerun("f2")), /CONFIRMED FAILURE/, "without $SHELL the rerun still runs");
   assert.equal(fs.existsSync(marker), false, "without $SHELL the rerun falls back to sh");
 });
 

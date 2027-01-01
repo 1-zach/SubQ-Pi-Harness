@@ -176,7 +176,8 @@ export function childEnv(env = process.env) {
  * match by suffix so an absolute file path works against a repo-relative diff.
  */
 export function changedLines(diff, file) {
-  const wanted = file.replace(/^\.\//, "");
+  // Diffs always use "/", so a Windows path is compared with its separators turned.
+  const wanted = file.split(path.sep).join("/").replace(/^\.\//, "");
   const changed = new Set();
   let current;
   let mentioned = false;
@@ -207,7 +208,8 @@ export function changedLines(diff, file) {
  * in order and letting a zero-count range remove lines is exact.
  */
 export function coveredLines(reports, file, source) {
-  const wanted = String(file).replace(/^\.\//, "");
+  // Coverage URLs always use "/", so a Windows path is compared with its separators turned.
+  const wanted = String(file).split(path.sep).join("/").replace(/^\.\//, "");
   const lineStarts = [0];
   for (let i = 0; i < source.length; i++) if (source[i] === "\n") lineStarts.push(i + 1);
   const lineOf = (offset) => {

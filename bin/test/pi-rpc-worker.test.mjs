@@ -629,7 +629,7 @@ test("without origin/HEAD the base falls back to HEAD", (t) => {
 test("srt settings keep writes in the worktree and hide the ssh keys", () => {
   const s = srtSettings({ worktreePath: "/repo/wt", root: "/repo", env: { PI_RPC_WORKER_SANDBOX_ALLOW: "extra.example.com", PI_CODING_AGENT_DIR: "/home/u/.pi/agent" } });
   assert.ok(s.filesystem.allowWrite.includes("/repo/wt"), "the worktree is writable");
-  assert.ok(s.filesystem.allowWrite.includes("/repo/.git"), "its git metadata is writable");
+  assert.ok(s.filesystem.allowWrite.includes(path.join("/repo", ".git")), "its git metadata is writable");
   assert.ok(s.filesystem.denyRead.includes(path.join(os.homedir(), ".ssh")), "ssh keys are unreadable by absolute path");
   assert.ok(!s.filesystem.allowWrite.some((x) => x.startsWith("~")), "no writable path depends on tilde expansion");
   assert.ok(s.network.allowedDomains.includes("extra.example.com"), "the env allowlist extends the defaults");
