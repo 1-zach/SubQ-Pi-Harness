@@ -57,7 +57,8 @@ export function testCandidates(root, file, layout = LAYOUT) {
   const exact = all.filter((n) => path.basename(n).startsWith(`${base}.test.`));
   const prefixed = all.filter((n) => path.basename(n).startsWith(`${base}-`) && n.includes(".test."));
   const picked = (exact.length ? exact : prefixed).sort();
-  return picked.map((n) => path.join(entry.test, n));
+  // Repo-relative with "/" on every OS, like the paths git reports.
+  return picked.map((n) => path.posix.join(entry.test, n.split(path.sep).join("/")));
 }
 
 function git(root, args) {

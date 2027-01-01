@@ -90,6 +90,11 @@ export function stale(roots, extensions, notes) {
   return mentioned(notes).filter((name) => !have.has(name));
 }
 
+/** `file` relative to `root` with `/` separators on every OS, so output, baselines and prefixes read the same on Windows. */
+export function relPosix(root, file) {
+  return path.relative(root, file).split(path.sep).join("/");
+}
+
 /** The files of `root` whose base name is not in the notes. */
 export function uncovered(root, extensions, notes) {
   return walk(root, extensions).filter((file) => !notes.includes(path.basename(file)));
@@ -106,7 +111,7 @@ export function weakCovered(root, extensions, notes) {
   const counts = suffixCounts(files, root);
   return files
     .filter((file) => {
-      const rel = path.relative(root, file).split(path.sep).join("/");
+      const rel = relPosix(root, file);
       const base = path.basename(file);
       if (!notes.includes(base)) return false;
       const unique = shortestUniqueSuffix(rel, counts);
@@ -114,14 +119,14 @@ export function weakCovered(root, extensions, notes) {
       if (unique === base) return (counts.get(base) ?? 0) > 1;
       return !notes.includes(unique);
     })
-    .map((file) => path.relative(root, file));
+    .map((file) => relPosix(root, file));
 }
 
 /** Every trailing path segment of every file, counted, so a shared name can be told from a unique one. */
 function suffixCounts(files, root) {
   const counts = new Map();
   for (const file of files) {
-    const parts = path.relative(root, file).split(path.sep);
+    const parts = relPosix(root, file).split("/");
     for (let n = 1; n <= parts.length; n += 1) {
       const suffix = parts.slice(-n).join("/");
       counts.set(suffix, (counts.get(suffix) ?? 0) + 1);
@@ -147,8 +152,8 @@ function shortestUniqueSuffix(rel, counts) {
 export function byDirectory(root, extensions, notes) {
   const groups = new Map();
   for (const file of walk(root, extensions)) {
-    const rel = path.relative(root, file);
-    const key = rel.includes(path.sep) ? rel.split(path.sep)[0] : ".";
+    const rel = relPosix(root, file);
+    const key = rel.includes("/") ? rel.split("/")[0] : ".";
     const group = groups.get(key) ?? { dir: key, total: 0, covered: 0, uncovered: 0 };
     group.total += 1;
     if (notes.includes(path.basename(file))) group.covered += 1;
@@ -178,7 +183,7 @@ export function lineCount(file) {
 export function nextSlices(root, extensions, notes, limit = 10) {
   const groups = new Map();
   for (const file of uncovered(root, extensions, notes)) {
-    const dir = path.dirname(path.relative(root, file)) || ".";
+    const dir = path.posix.dirname(relPosix(root, file)) || ".";
     const group = groups.get(dir) ?? { dir, files: 0, lines: 0 };
     group.files += 1;
     group.lines += lineCount(file);
@@ -198,7 +203,7 @@ export function unreadFiles(root, extensions, notes, prefix = "") {
   const keep = (file) => p === "" || file === p || file.startsWith(`${p}/`);
   return uncovered(root, extensions, notes)
     .map((file) => ({
-      file: path.relative(root, file).split(path.sep).join("/"),
+      file: relPosix(root, file),
       lines: lineCount(file),
     }))
     .filter((entry) => keep(entry.file))
@@ -209,7 +214,7 @@ export function unreadFiles(root, extensions, notes, prefix = "") {
 export function coveredPaths(root, extensions, notes) {
   return walk(root, extensions)
     .filter((file) => notes.includes(path.basename(file)))
-    .map((file) => path.relative(root, file))
+    .map((file) => relPosix(root, file))
     .sort();
 }
 
@@ -290,7 +295,7 @@ function main(argv) {
   }
   for (const r of report) {
     console.log(`${r.root}: ${r.covered}/${r.total} covered by notes in ${notesDir}`);
-    if (!quiet) for (const file of r.uncovered) console.log(`  not noted: ${path.relative(r.root, file)}`);
+    if (!quiet) for (const file of r.uncovered) console.log(`  not noted: ${relPosix(r.root, file)}`);
   }
   for (const g of grouped) {
     console.log(`by directory under ${g.root}:`);
