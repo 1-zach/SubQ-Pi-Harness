@@ -642,18 +642,21 @@ test("taskKey is idempotent, strips every redo prefix, and never returns one", (
 });
 
 test("runGateCommand reports the exit code, and a timeout as null plus timedOut", async () => {
-  const ok = await runGateCommand("echo gate-output; exit 0");
+  // The commands are node one-liners: shell:true is sh on POSIX but cmd.exe on Windows, where
+  // "a; exit 3" is one echo and "sleep" does not exist. Double quotes and no shell operators
+  // read the same in both.
+  const ok = await runGateCommand(`node -e "process.stdout.write('gate-output'); process.exit(0)"`);
   assert.equal(ok.code, 0);
   assert.match(ok.output, /gate-output/);
   assert.equal(ok.timedOut, false);
 
-  const bad = await runGateCommand("echo boom >&2; exit 3");
+  const bad = await runGateCommand(`node -e "process.stderr.write('boom'); process.exit(3)"`);
   assert.equal(bad.code, 3);
   assert.match(bad.output, /boom/, "stderr is captured too");
   assert.equal(bad.timedOut, false);
 
   // A command that outlives its budget is killed, not awaited.
-  const slow = await runGateCommand("sleep 30", { timeoutMs: 100 });
+  const slow = await runGateCommand(`node -e "setTimeout(function () {}, 30000)"`, { timeoutMs: 100 });
   assert.equal(slow.code, null);
   assert.equal(slow.timedOut, true);
 });
