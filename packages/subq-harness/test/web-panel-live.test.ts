@@ -185,8 +185,14 @@ test("the real panel keeps controls inside their card and the live feed newest-f
     assert.ok(merged[0]?.startsWith("burst59"), `the newest live item is not first: ${merged[0]}`);
   } finally {
     cdp?.close();
-    chrome?.kill();
+    // Wait for Chrome to exit before removing its profile: a Chrome still shutting down keeps writing
+    // there, and the rm then fails with ENOTEMPTY (seen on ubuntu-latest). The retries cover the rest.
+    if (chrome && chrome.exitCode === null && chrome.signalCode === null) {
+      const exited = new Promise<void>((resolve) => chrome!.once("exit", () => resolve()));
+      chrome.kill();
+      await Promise.race([exited, new Promise<void>((resolve) => setTimeout(resolve, 5_000).unref())]);
+    }
     await panel.close();
-    rmSync(profile, { recursive: true, force: true });
+    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 });
